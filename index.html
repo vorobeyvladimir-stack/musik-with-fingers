@@ -122,11 +122,11 @@
       const DEFAULT_MASK_URL = "./face_mask.png";
       const DEFAULT_MASK_FILE_FALLBACK = "file:///F:/Dev/mus/face_mask.png";
 
-      // Measured anchor points inside padded face_mask.png (640 x 591)
-      const MASK_ANCHOR_X = 0.527;
-      const MASK_ANCHOR_Y = 0.509;
-      const MASK_EYE_SPACING_RATIO = 0.202;
-      // 1.0 = exact 1:1 iris-to-iris match with real eyes
+      // Measured anchor points inside padded face_mask.png (600 x 603)
+      const MASK_ANCHOR_X = 0.503;
+      const MASK_ANCHOR_Y = 0.303;
+      const MASK_EYE_SPACING_RATIO = 0.418;
+      // 1.0 = exact 1:1 match (eyes on real eyes, grin on real mouth)
       const MASK_SCALE = 1.0;
 
       // DOM references
@@ -912,12 +912,12 @@
         const faceH = Math.hypot(chin.x - forehead.x, chin.y - forehead.y);
         const maskAspect = maskImage.naturalHeight / maskImage.naturalWidth;
 
-        // Calibrated 1:1 head sizing measured directly from real face proportions:
-        // - eyeDist / 0.202 matches iris spacing 1:1
-        // - faceH * 1.56 matches full head height (forehead->chin + crown & bubble)
+        // Exact 1:1 anatomical alignment:
+        // - eyeDist / 0.418 places glowing eyes on real eyes and teeth on real mouth
+        // - faceH * 1.12 keeps scale stable during side head turns (yaw)
         const widthByEyes = eyeDist / MASK_EYE_SPACING_RATIO;
-        const widthByHeight = (faceH * 1.56) / maskAspect;
-        const targetWidth = Math.max(widthByEyes, widthByHeight * 0.92) * MASK_SCALE;
+        const widthByHeight = (faceH * 1.12) / maskAspect;
+        const targetWidth = Math.max(widthByEyes, widthByHeight) * MASK_SCALE;
         const targetHeight = targetWidth * maskAspect;
 
         if (!smoothMaskPose) {
