@@ -122,10 +122,12 @@
       const DEFAULT_MASK_URL = "./face_mask.png";
       const DEFAULT_MASK_FILE_FALLBACK = "file:///F:/Dev/mus/face_mask.png";
 
-      // Measured anchor points inside face_mask.png (600 x 547)
-      const MASK_ANCHOR_X = 0.529;
-      const MASK_ANCHOR_Y = 0.515;
-      const MASK_EYE_SPACING_RATIO = 0.235;
+      // Measured anchor points inside padded face_mask.png (640 x 591)
+      const MASK_ANCHOR_X = 0.527;
+      const MASK_ANCHOR_Y = 0.509;
+      const MASK_EYE_SPACING_RATIO = 0.202;
+      // Natural head-size scale factor (keeps pigtails & face proportional to real body)
+      const MASK_SCALE = 0.72;
 
       // DOM references
       const video = document.getElementById("video");
@@ -910,8 +912,11 @@
         const faceH = Math.hypot(chin.x - forehead.x, chin.y - forehead.y);
         const maskAspect = maskImage.naturalHeight / maskImage.naturalWidth;
 
-        // Combine eye spacing and forehead-to-chin height so scale stays stable on head turns
-        const targetWidth = Math.max(eyeDist / MASK_EYE_SPACING_RATIO, (faceH * 2.05) / maskAspect);
+        // Proportional head sizing: blend eye spacing and forehead-to-chin height
+        // (avoids the oversized blow-up caused by Math.max with a large multiplier)
+        const widthByEyes = eyeDist / MASK_EYE_SPACING_RATIO;
+        const widthByHeight = (faceH * 1.48) / maskAspect;
+        const targetWidth = Math.min(widthByEyes, widthByHeight * 1.18) * MASK_SCALE;
         const targetHeight = targetWidth * maskAspect;
 
         if (!smoothMaskPose) {
