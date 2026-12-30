@@ -626,12 +626,34 @@
 
               const pCenter = mapLandmarkToCanvas({ x: meanX / mw, y: meanY / mh }, vt);
               const pSpan = mapLandmarkToCanvas({ x: (meanX - halfW) / mw, y: (meanY + halfH) / mh }, vt);
-              detectedHeadBox = {
-                cx: pCenter.x,
-                cy: pCenter.y,
-                w: Math.abs(pSpan.x - pCenter.x) * 2,
-                h: Math.abs(pSpan.y - pCenter.y) * 2
-              };
+              const nextW = Math.abs(pSpan.x - pCenter.x) * 2;
+              const nextH = Math.abs(pSpan.y - pCenter.y) * 2;
+
+              if (detectedHeadBox && now - lastHeadBoxTime < 250) {
+                // Clamp sudden single-frame spikes (e.g. when a hand passes in front of the face)
+                const maxStepPos = Math.max(24, detectedHeadBox.h * 0.14);
+                const dx = pCenter.x - detectedHeadBox.cx;
+                const dy = pCenter.y - detectedHeadBox.cy;
+                const dist = Math.hypot(dx, dy);
+                const scalePos = dist > maxStepPos ? maxStepPos / dist : 1;
+
+                const clampedW = Math.max(detectedHeadBox.w * 0.88, Math.min(detectedHeadBox.w * 1.12, nextW));
+                const clampedH = Math.max(detectedHeadBox.h * 0.88, Math.min(detectedHeadBox.h * 1.12, nextH));
+
+                detectedHeadBox = {
+                  cx: detectedHeadBox.cx + dx * scalePos,
+                  cy: detectedHeadBox.cy + dy * scalePos,
+                  w: clampedW,
+                  h: clampedH
+                };
+              } else {
+                detectedHeadBox = {
+                  cx: pCenter.x,
+                  cy: pCenter.y,
+                  w: nextW,
+                  h: nextH
+                };
+              }
               lastHeadBoxTime = now;
             }
           } else {
@@ -958,6 +980,59 @@
         return a + diff * t;
       }
 
+      // True continuous One-Euro Filter (zero stick-slip deadzone steps!)
+      function createOneEuroFilter(minCutoff, beta, dCutoff) {
+        let prevX = null;
+        let prevDx = 0;
+        const alphaFor = function (cutoff, dt) {
+          const tau = 1 / (2 * Math.PI * cutoff);
+          return 1 / (1 + tau / Math.max(0.001, dt));
+        };
+        return {
+          reset: function () {
+            prevX = null;
+            prevDx = 0;
+          },
+          filter: function (x, dt, isAngle) {
+            if (prevX === null) {
+              prevX = x;
+              prevDx = 0;
+              return x;
+            }
+            let diff = x - prevX;
+            if (isAngle) {
+              while (diff > Math.PI) diff -= Math.PI * 2;
+              while (diff < -Math.PI) diff += Math.PI * 2;
+            }
+            const dx = diff / Math.max(0.001, dt);
+            const aD = alphaFor(dCutoff, dt);
+            const edx = prevDx + (dx - prevDx) * aD;
+            prevDx = edx;
+
+            const cutoff = minCutoff + beta * Math.abs(edx);
+            const a = alphaFor(cutoff, dt);
+            const nextX = prevX + diff * a;
+            prevX = nextX;
+            return nextX;
+          }
+        };
+      }
+
+      const maskFilterX = createOneEuroFilter(0.9, 0.018, 1.0);
+      const maskFilterY = createOneEuroFilter(0.9, 0.018, 1.0);
+      const maskFilterW = createOneEuroFilter(0.35, 0.006, 1.0);
+      const maskFilterH = createOneEuroFilter(0.35, 0.006, 1.0);
+      const maskFilterAngle = createOneEuroFilter(0.8, 0.12, 1.0);
+
+      function resetMaskFilters() {
+        smoothMaskPose = null;
+        maskFilterX.reset();
+        maskFilterY.reset();
+        maskFilterW.reset();
+        maskFilterH.reset();
+        maskFilterAngle.reset();
+      }
+
       // Draw rigid full-head replacement image (NO stretching, NO expression warping)
       // sized directly from the real hair + face-skin bounding box detected by selfie_multiclass!
       function drawFullHeadReplacement(faceLm, headBox, vt, dt) {
@@ -1004,38 +1079,18 @@
           return;
         }
 
-        if (!smoothMaskPose) {
-          smoothMaskPose = { x: targetX, y: targetY, w: targetW, h: targetH, angle: targetAngle };
-        } else {
-          // Adaptive One-Euro-style smoothing: rock-solid when still, responsive on real motion
-          const posDelta = Math.hypot(targetX - smoothMaskPose.x, targetY - smoothMaskPose.y);
-          const posLambda = posDelta > 28 ? 13 : posDelta > 8 ? 6.5 : 3.0;
-          const posAlpha = 1 - Math.exp(-posLambda * dt);
-
-          const sizeDelta = Math.max(Math.abs(targetW - smoothMaskPose.w), Math.abs(targetH - smoothMaskPose.h));
-          const sizeLambda = sizeDelta > 32 ? 9.0 : sizeDelta > 10 ? 4.5 : 2.0;
-          const sizeAlpha = 1 - Math.exp(-sizeLambda * dt);
-
-          let angleDiff = targetAngle - smoothMaskPose.angle;
-          while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
-          while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
-          const absAngle = Math.abs(angleDiff);
-          const angleAlpha = absAngle < 0.015 ? 0 : 1 - Math.exp(-(absAngle > 0.12 ? 12 : 5.5) * dt);
-
-          if (posDelta > 1.2) {
-            smoothMaskPose.x += (targetX - smoothMaskPose.x) * posAlpha;
-            smoothMaskPose.y += (targetY - smoothMaskPose.y) * posAlpha;
-          }
-          if (sizeDelta > 2.0) {
-            smoothMaskPose.w += (targetW - smoothMaskPose.w) * sizeAlpha;
-            smoothMaskPose.h += (targetH - smoothMaskPose.h) * sizeAlpha;
-          }
-          if (angleAlpha > 0) {
-            smoothMaskPose.angle = lerpAngle(smoothMaskPose.angle, targetAngle, angleAlpha);
-          }
-        }
+        // Continuous One-Euro filtering: silky-smooth motion with zero deadzone stepping
+        smoothMaskPose = {
+          x: maskFilterX.filter(targetX, dt, false),
+          y: maskFilterY.filter(targetY, dt, false),
+          w: maskFilterW.filter(targetW, dt, false),
+          h: maskFilterH.filter(targetH, dt, false),
+          angle: maskFilterAngle.filter(targetAngle, dt, true)
+        };
 
         ctx.save();
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
         ctx.translate(smoothMaskPose.x, smoothMaskPose.y);
         ctx.rotate(smoothMaskPose.angle);
         ctx.drawImage(
@@ -1204,7 +1259,7 @@
         video.srcObject = null;
         lastLandmarks = [];
         lastFaceLandmarks = null;
-        smoothMaskPose = null;
+        resetMaskFilters();
         detectedHeadBox = null;
         personReady = false;
         activeDraft = null;
@@ -1266,7 +1321,7 @@
         maskEnabled = !maskEnabled;
         maskBtn.textContent = maskEnabled ? "Mask: ON" : "Mask: OFF";
         if (!maskEnabled) {
-          smoothMaskPose = null;
+          resetMaskFilters();
         }
         setStatus(maskEnabled ? "Face mask enabled" : "Face mask disabled");
       });
@@ -1431,7 +1486,7 @@
             dt
           );
         } else if (!hasFreshHeadBox && !hasFreshFace) {
-          smoothMaskPose = null;
+          resetMaskFilters();
         }
 
         const hasFreshHands =
