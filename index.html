@@ -126,8 +126,8 @@
       const MASK_ANCHOR_X = 0.527;
       const MASK_ANCHOR_Y = 0.509;
       const MASK_EYE_SPACING_RATIO = 0.202;
-      // Natural head-size scale factor (keeps pigtails & face proportional to real body)
-      const MASK_SCALE = 0.72;
+      // 1.0 = exact 1:1 iris-to-iris match with real eyes
+      const MASK_SCALE = 1.0;
 
       // DOM references
       const video = document.getElementById("video");
@@ -912,11 +912,12 @@
         const faceH = Math.hypot(chin.x - forehead.x, chin.y - forehead.y);
         const maskAspect = maskImage.naturalHeight / maskImage.naturalWidth;
 
-        // Proportional head sizing: blend eye spacing and forehead-to-chin height
-        // (avoids the oversized blow-up caused by Math.max with a large multiplier)
+        // Calibrated 1:1 head sizing measured directly from real face proportions:
+        // - eyeDist / 0.202 matches iris spacing 1:1
+        // - faceH * 1.56 matches full head height (forehead->chin + crown & bubble)
         const widthByEyes = eyeDist / MASK_EYE_SPACING_RATIO;
-        const widthByHeight = (faceH * 1.48) / maskAspect;
-        const targetWidth = Math.min(widthByEyes, widthByHeight * 1.18) * MASK_SCALE;
+        const widthByHeight = (faceH * 1.56) / maskAspect;
+        const targetWidth = Math.max(widthByEyes, widthByHeight * 0.92) * MASK_SCALE;
         const targetHeight = targetWidth * maskAspect;
 
         if (!smoothMaskPose) {
