@@ -83,6 +83,9 @@
     <button id="maskBtn" type="button" class="tap-btn rounded-2xl bg-cyan-500/25 hover:bg-cyan-500/35 border border-cyan-300/60 text-cyan-100 font-semibold text-xs sm:text-sm px-3.5 py-3 backdrop-blur-md active:scale-95 transition">
       Mask: ON
     </button>
+    <button id="virtualBgBtn" type="button" class="tap-btn rounded-2xl bg-fuchsia-500/25 hover:bg-fuchsia-500/35 border border-fuchsia-300/60 text-fuchsia-100 font-semibold text-xs sm:text-sm px-3.5 py-3 backdrop-blur-md active:scale-95 transition">
+      BG: Virtual
+    </button>
     <select id="keySelect" aria-label="Key" class="tap-select rounded-2xl bg-slate-900/85 hover:bg-slate-800/95 border border-white/15 text-white font-semibold text-xs sm:text-sm px-3 py-3 backdrop-blur-md active:scale-95 transition">
       <option value="C" selected>C pent</option>
       <option value="D">D pent</option>
@@ -119,10 +122,10 @@
       const DEFAULT_MASK_URL = "./face_mask.png";
       const DEFAULT_MASK_FILE_FALLBACK = "file:///F:/Dev/mus/face_mask.png";
 
-      // Measured anchor points inside face_mask.png (604 x 554)
-      const MASK_ANCHOR_X = 0.474;
-      const MASK_ANCHOR_Y = 0.536;
-      const MASK_EYE_SPACING_RATIO = 0.202;
+      // Measured anchor points inside face_mask.png (600 x 547)
+      const MASK_ANCHOR_X = 0.529;
+      const MASK_ANCHOR_Y = 0.515;
+      const MASK_EYE_SPACING_RATIO = 0.235;
 
       // DOM references
       const video = document.getElementById("video");
@@ -132,6 +135,7 @@
       const statusPill = document.getElementById("statusPill");
       const cameraBtn = document.getElementById("cameraBtn");
       const maskBtn = document.getElementById("maskBtn");
+      const virtualBgBtn = document.getElementById("virtualBgBtn");
       const keySelect = document.getElementById("keySelect");
       const bgBtn = document.getElementById("bgBtn");
       const delegateBtn = document.getElementById("delegateBtn");
@@ -212,6 +216,15 @@
       let maskImage = null;
       let maskLoaded = false;
       let maskEnabled = true;
+      let virtualBgEnabled = true;
+
+      // Offscreen canvases for fast selfie background removal
+      const segCanvas = document.createElement("canvas");
+      const segCtx = segCanvas.getContext("2d");
+      const personCanvas = document.createElement("canvas");
+      const personCtx = personCanvas.getContext("2d");
+      let segImageData = null;
+      let personReady = false;
 
       // Audio, camera, tracking, and interactive string state
       let audioCtx = null;
@@ -220,6 +233,7 @@
       let visionResolver = null;
       let handLandmarker = null;
       let faceLandmarker = null;
+      let imageSegmenter = null;
       let cameraStream = null;
       let cameraActive = false;
       let cameraBusy = false;
@@ -318,6 +332,8 @@
         canvas.width = Math.max(1, Math.floor(viewWidth * dpr));
         canvas.height = Math.max(1, Math.floor(viewHeight * dpr));
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        personCanvas.width = Math.max(1, Math.floor(viewWidth));
+        personCanvas.height = Math.max(1, Math.floor(viewHeight));
       }
 
       // Initialize 3 default strings across the Dnipro view
@@ -488,14 +504,13 @@
         };
       }
 
-      // Draw live mirrored camera feed (when active so the body is visible),
-      // otherwise draw custom photo, default ./bg.jpg, or stylized fallback.
+      // Draw background photo (when camera is off or virtual BG mode is ON),
+      // and composite the segmented person on top so the real room stays hidden.
       function drawBackground(now, vt) {
-        if (cameraActive && vt && video.readyState >= 2 && video.videoWidth > 0) {
+        if (cameraActive && vt && !virtualBgEnabled && video.readyState >= 2 && video.videoWidth > 0) {
           ctx.save();
           ctx.translate(viewWidth, 0);
           ctx.scale(-1, 1);
-          // Mirror horizontally around viewWidth so it matches mapLandmarkToCanvas()
           ctx.drawImage(video, viewWidth - vt.dx - vt.dw, vt.dy, vt.dw, vt.dh);
           ctx.restore();
           return;
@@ -519,6 +534,63 @@
           ctx.drawImage(activeImg, dx, dy, dw, dh);
         } else {
           drawStylizedLivoberezhnaBackground(now);
+        }
+
+        // Draw segmented body over virtual background (real room hidden)
+        if (cameraActive && virtualBgEnabled && personReady) {
+          ctx.drawImage(personCanvas, 0, 0, viewWidth, viewHeight);
+        }
+      }
+
+      // Build mirrored person cutout from ImageSegmenter confidence mask
+      function updatePersonCutout(segResult, vt) {
+        if (!segResult || !segResult.confidenceMasks || segResult.confidenceMasks.length === 0) return;
+        const mask = segResult.confidenceMasks[0];
+        try {
+          const mw = mask.width;
+          const mh = mask.height;
+          if (!mw || !mh) return;
+          if (segCanvas.width !== mw || segCanvas.height !== mh || !segImageData) {
+            segCanvas.width = mw;
+            segCanvas.height = mh;
+            segImageData = segCtx.createImageData(mw, mh);
+          }
+
+          const conf = mask.getAsFloat32Array();
+          const data = segImageData.data;
+          // Smoothstep threshold avoids jagged hair/shoulder edges
+          const lo = 0.36;
+          const hi = 0.70;
+          const invSpan = 1 / (hi - lo);
+          for (let i = 0; i < conf.length; i++) {
+            const t = Math.max(0, Math.min(1, (conf[i] - lo) * invSpan));
+            const alpha = t * t * (3 - 2 * t);
+            const idx = i * 4;
+            data[idx] = 255;
+            data[idx + 1] = 255;
+            data[idx + 2] = 255;
+            data[idx + 3] = (alpha * 255) | 0;
+          }
+          segCtx.putImageData(segImageData, 0, 0);
+
+          personCtx.clearRect(0, 0, personCanvas.width, personCanvas.height);
+          personCtx.save();
+          personCtx.translate(viewWidth, 0);
+          personCtx.scale(-1, 1);
+          personCtx.drawImage(video, viewWidth - vt.dx - vt.dw, vt.dy, vt.dw, vt.dh);
+          personCtx.globalCompositeOperation = "destination-in";
+          personCtx.drawImage(segCanvas, viewWidth - vt.dx - vt.dw, vt.dy, vt.dw, vt.dh);
+          personCtx.restore();
+          personReady = true;
+        } finally {
+          if (typeof mask.close === "function") mask.close();
+          if (segResult.confidenceMasks.length > 1) {
+            for (let k = 1; k < segResult.confidenceMasks.length; k++) {
+              if (typeof segResult.confidenceMasks[k].close === "function") {
+                segResult.confidenceMasks[k].close();
+              }
+            }
+          }
         }
       }
 
@@ -960,8 +1032,12 @@
           faceLandmarker.close();
           faceLandmarker = null;
         }
+        if (imageSegmenter && typeof imageSegmenter.close === "function") {
+          imageSegmenter.close();
+          imageSegmenter = null;
+        }
 
-        const results = await Promise.all([
+        const tasks = [
           visionModule.HandLandmarker.createFromOptions(visionResolver, {
             baseOptions: {
               modelAssetPath:
@@ -980,10 +1056,28 @@
             runningMode: "VIDEO",
             numFaces: 1
           })
-        ]);
+        ];
 
+        // Load Selfie Segmenter gracefully so virtual BG replacement works without extra libraries
+        const segPromise = visionModule.ImageSegmenter
+          ? visionModule.ImageSegmenter.createFromOptions(visionResolver, {
+              baseOptions: {
+                modelAssetPath:
+                  "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite",
+                delegate: delegateMode
+              },
+              runningMode: "VIDEO",
+              outputCategoryMask: false,
+              outputConfidenceMasks: true
+            }).catch(function () {
+              return null;
+            })
+          : Promise.resolve(null);
+
+        const results = await Promise.all([tasks[0], tasks[1], segPromise]);
         handLandmarker = results[0];
         faceLandmarker = results[1];
+        imageSegmenter = results[2];
       }
 
       function stopCamera() {
@@ -998,6 +1092,7 @@
         lastLandmarks = [];
         lastFaceLandmarks = null;
         smoothMaskPose = null;
+        personReady = false;
         activeDraft = null;
         isPinchingPair = false;
         prevTips = new Map();
@@ -1060,6 +1155,19 @@
           smoothMaskPose = null;
         }
         setStatus(maskEnabled ? "Face mask enabled" : "Face mask disabled");
+      });
+
+      virtualBgBtn.addEventListener("click", function () {
+        virtualBgEnabled = !virtualBgEnabled;
+        virtualBgBtn.textContent = virtualBgEnabled ? "BG: Virtual" : "BG: Real";
+        if (!virtualBgEnabled) {
+          personReady = false;
+        }
+        setStatus(
+          virtualBgEnabled
+            ? "Virtual background ON (real room hidden)"
+            : "Real camera background ON"
+        );
       });
 
       keySelect.addEventListener("change", function () {
@@ -1146,8 +1254,6 @@
         lastFrameTime = now;
 
         const vt = cameraActive && video.videoWidth > 0 ? getVideoCoverTransform() : null;
-        ctx.clearRect(0, 0, viewWidth, viewHeight);
-        drawBackground(now, vt);
 
         if (
           cameraActive &&
@@ -1158,6 +1264,14 @@
           lastVideoTime = video.currentTime;
           const ts = Math.max(lastDetectTs + 1, performance.now());
           lastDetectTs = ts;
+          if (imageSegmenter && virtualBgEnabled && vt) {
+            try {
+              const segRes = imageSegmenter.segmentForVideo(video, ts);
+              updatePersonCutout(segRes, vt);
+            } catch (_) {
+              // Keep last segmented frame across transient errors
+            }
+          }
           if (handLandmarker) {
             try {
               const results = handLandmarker.detectForVideo(video, ts);
@@ -1181,6 +1295,9 @@
             }
           }
         }
+
+        ctx.clearRect(0, 0, viewWidth, viewHeight);
+        drawBackground(now, vt);
 
         const hasFreshFace =
           cameraActive &&
