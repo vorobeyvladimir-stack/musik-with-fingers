@@ -91,9 +91,6 @@
     <button id="bgBtn" type="button" class="tap-btn rounded-2xl bg-slate-900/85 hover:bg-slate-800/95 border border-white/15 text-white font-semibold text-xs sm:text-sm px-3.5 py-3 backdrop-blur-md active:scale-95 transition">
       BG Photo
     </button>
-    <button id="delegateBtn" type="button" class="tap-btn rounded-2xl bg-slate-900/85 hover:bg-slate-800/95 border border-white/15 text-white font-semibold text-xs sm:text-sm px-3.5 py-3 backdrop-blur-md active:scale-95 transition">
-      GPU
-    </button>
     <button id="clearBtn" type="button" class="tap-btn rounded-2xl bg-slate-900/85 hover:bg-slate-800/95 border border-white/15 text-white font-semibold text-xs sm:text-sm px-3.5 py-3 backdrop-blur-md active:scale-95 transition">
       Clear
     </button>
@@ -144,7 +141,6 @@
       const maskSelect = document.getElementById("maskSelect");
       const virtualBgBtn = document.getElementById("virtualBgBtn");
       const bgBtn = document.getElementById("bgBtn");
-      const delegateBtn = document.getElementById("delegateBtn");
       const clearBtn = document.getElementById("clearBtn");
 
       // Tracking & pluck constants
@@ -1101,6 +1097,7 @@
         };
       }
 
+      const MASK_VERTICAL_OFFSET = 0.10;
       const maskFilterX = createOneEuroFilter(0.9, 0.018, 1.0);
       const maskFilterY = createOneEuroFilter(0.9, 0.018, 1.0);
       const maskFilterW = createOneEuroFilter(0.35, 0.006, 1.0);
@@ -1161,6 +1158,9 @@
         } else {
           return;
         }
+
+        // Nudge the mask slightly downward so the chin is fully covered
+        targetY += targetH * MASK_VERTICAL_OFFSET;
 
         // Continuous One-Euro filtering: silky-smooth motion with zero deadzone stepping
         smoothMaskPose = {
@@ -1316,15 +1316,12 @@
 
         let results;
         try {
-          results = await createWithDelegate(delegateMode);
+          results = await createWithDelegate("GPU");
+          delegateMode = "GPU";
         } catch (err) {
-          if (delegateMode === "GPU") {
-            delegateMode = "CPU";
-            delegateBtn.textContent = "CPU";
-            results = await createWithDelegate("CPU");
-          } else {
-            throw err;
-          }
+          setStatus("GPU unavailable, falling back to CPU...");
+          results = await createWithDelegate("CPU");
+          delegateMode = "CPU";
         }
         handLandmarker = results[0];
         faceLandmarker = results[1];
@@ -1373,7 +1370,7 @@
           video.srcObject = cameraStream;
           await video.play();
 
-          setStatus("Loading hand & face tracking (" + delegateMode + ")...");
+          setStatus("Loading hand & face tracking...");
           await createLandmarkers();
 
           cameraActive = true;
@@ -1440,23 +1437,6 @@
           setStatus("Failed to load background photo");
         };
         img.src = customBgUrl;
-      });
-
-      delegateBtn.addEventListener("click", async function () {
-        delegateMode = delegateMode === "CPU" ? "GPU" : "CPU";
-        delegateBtn.textContent = delegateMode;
-        if (cameraActive && !cameraBusy) {
-          cameraBusy = true;
-          setStatus("Switching to " + delegateMode + "...");
-          try {
-            await createLandmarkers();
-            setStatus("Camera live (" + delegateMode + ") · face mask active");
-          } catch (err) {
-            setStatus(delegateMode + " error: " + (err.message || err));
-          } finally {
-            cameraBusy = false;
-          }
-        }
       });
 
       clearBtn.addEventListener("click", function () {
