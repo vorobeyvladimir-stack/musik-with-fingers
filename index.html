@@ -122,12 +122,12 @@
       const DEFAULT_MASK_URL = "./face_mask.png";
       const DEFAULT_MASK_FILE_FALLBACK = "file:///F:/Dev/mus/face_mask.png";
 
-      // Measured anchor points inside padded face_mask.png (600 x 603)
+      // Measured anchor points inside padded face_mask.png (640 x 643)
       const MASK_ANCHOR_X = 0.503;
-      const MASK_ANCHOR_Y = 0.303;
-      const MASK_EYE_SPACING_RATIO = 0.418;
-      // 1.0 = exact 1:1 match (eyes on real eyes, grin on real mouth)
-      const MASK_SCALE = 1.0;
+      const MASK_ANCHOR_Y = 0.319;
+      const MASK_EYE_SPACING_RATIO = 0.384;
+      // 1.42 generously covers full forehead, temples, cheeks, and chin while staying eye-locked
+      const MASK_SCALE = 1.42;
 
       // DOM references
       const video = document.getElementById("video");
@@ -912,11 +912,9 @@
         const faceH = Math.hypot(chin.x - forehead.x, chin.y - forehead.y);
         const maskAspect = maskImage.naturalHeight / maskImage.naturalWidth;
 
-        // Exact 1:1 anatomical alignment:
-        // - eyeDist / 0.418 places glowing eyes on real eyes and teeth on real mouth
-        // - faceH * 1.12 keeps scale stable during side head turns (yaw)
+        // Full-face shadow coverage anchored cleanly to the eye midpoint:
         const widthByEyes = eyeDist / MASK_EYE_SPACING_RATIO;
-        const widthByHeight = (faceH * 1.12) / maskAspect;
+        const widthByHeight = (faceH * 1.42) / maskAspect;
         const targetWidth = Math.max(widthByEyes, widthByHeight) * MASK_SCALE;
         const targetHeight = targetWidth * maskAspect;
 
