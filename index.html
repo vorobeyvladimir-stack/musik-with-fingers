@@ -1,0 +1,1306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Air Strings — Livoberezhna</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    /* Fullscreen layout with no scrolling or unwanted iOS bounce */
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+      background: #070b14;
+      color: #f8fafc;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    /* Hidden camera feed strictly for MediaPipe HandLandmarker.
+       Never use display:none (iOS Safari stops decoding frames).
+       Kept at opacity: 0 even when active so it never covers the background photo. */
+    #video {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+      opacity: 0;
+      z-index: 0;
+      pointer-events: none;
+    }
+
+    /* Fullscreen interactive 2D canvas */
+    #canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      z-index: 2;
+      touch-action: none;
+      background: transparent;
+    }
+
+    .tap-btn, .tap-select {
+      cursor: pointer;
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+    }
+  </style>
+</head>
+<body>
+  <!-- Hidden mirrored video element used ONLY for MediaPipe HandLandmarker tracking -->
+  <video id="video" playsinline webkit-playsinline muted autoplay></video>
+
+  <!-- Main 2D Canvas: bg.jpg (or mirrored camera body + cyber face mask), strings, sparks, 21-point hand skeleton -->
+  <canvas id="canvas"></canvas>
+
+  <!-- Hidden file picker for custom background photo -->
+  <input id="bgFileInput" type="file" accept="image/*" class="hidden" />
+
+  <!-- Top compact status pill -->
+  <div class="fixed top-4 inset-x-3 z-40 flex justify-center pointer-events-none">
+    <div id="statusPill" class="max-w-full rounded-full bg-slate-950/75 backdrop-blur-md border border-sky-200/20 px-4 py-2 text-xs sm:text-sm font-medium text-sky-50 shadow-lg text-center truncate">
+      Livoberezhna · swipe strings or enable camera
+    </div>
+  </div>
+
+  <!-- Bottom control bar -->
+  <div id="controls" class="fixed bottom-5 inset-x-3 z-50 flex flex-wrap items-center justify-center gap-2 pointer-events-auto">
+    <button id="cameraBtn" type="button" class="tap-btn rounded-2xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-semibold text-xs sm:text-sm px-4 py-3 shadow-lg shadow-sky-500/25 active:scale-95 transition">
+      Enable Camera
+    </button>
+    <button id="maskBtn" type="button" class="tap-btn rounded-2xl bg-cyan-500/25 hover:bg-cyan-500/35 border border-cyan-300/60 text-cyan-100 font-semibold text-xs sm:text-sm px-3.5 py-3 backdrop-blur-md active:scale-95 transition">
+      Mask: ON
+    </button>
+    <select id="keySelect" aria-label="Key" class="tap-select rounded-2xl bg-slate-900/85 hover:bg-slate-800/95 border border-white/15 text-white font-semibold text-xs sm:text-sm px-3 py-3 backdrop-blur-md active:scale-95 transition">
+      <option value="C" selected>C pent</option>
+      <option value="D">D pent</option>
+      <option value="Eb">E♭ pent</option>
+      <option value="G">G pent</option>
+      <option value="Ab">A♭ pent</option>
+    </select>
+    <button id="bgBtn" type="button" class="tap-btn rounded-2xl bg-slate-900/85 hover:bg-slate-800/95 border border-white/15 text-white font-semibold text-xs sm:text-sm px-3.5 py-3 backdrop-blur-md active:scale-95 transition">
+      BG Photo
+    </button>
+    <button id="delegateBtn" type="button" class="tap-btn rounded-2xl bg-slate-900/85 hover:bg-slate-800/95 border border-white/15 text-white font-semibold text-xs sm:text-sm px-3.5 py-3 backdrop-blur-md active:scale-95 transition">
+      CPU
+    </button>
+    <button id="addStringBtn" type="button" class="tap-btn rounded-2xl bg-slate-900/85 hover:bg-slate-800/95 border border-white/15 text-white font-semibold text-xs sm:text-sm px-3.5 py-3 backdrop-blur-md active:scale-95 transition">
+      + String
+    </button>
+    <button id="clearBtn" type="button" class="tap-btn rounded-2xl bg-slate-900/85 hover:bg-slate-800/95 border border-white/15 text-white font-semibold text-xs sm:text-sm px-3.5 py-3 backdrop-blur-md active:scale-95 transition">
+      Clear
+    </button>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      // Настройка пути к фоновому изображению по умолчанию (F:\Dev\mus\bg.jpg).
+      // При запуске через локальный HTTP-сервер из папки F:\Dev\mus\ используется "./bg.jpg".
+      // Прямой file:///F:/Dev/mus/bg.jpg браузеры часто блокируют на http://localhost / http://127.0.0.1,
+      // поэтому абсолютный file://-fallback применяется только при открытии файла напрямую (protocol === "file:").
+      const DEFAULT_BG_URL = "./bg.jpg";
+      const DEFAULT_BG_FILE_FALLBACK = "file:///F:/Dev/mus/bg.jpg";
+
+      // Processed transparent face mask (face_mask.png in F:\Dev\mus\)
+      const DEFAULT_MASK_URL = "./face_mask.png";
+      const DEFAULT_MASK_FILE_FALLBACK = "file:///F:/Dev/mus/face_mask.png";
+
+      // Measured anchor points inside face_mask.png (604 x 554)
+      const MASK_ANCHOR_X = 0.474;
+      const MASK_ANCHOR_Y = 0.536;
+      const MASK_EYE_SPACING_RATIO = 0.202;
+
+      // DOM references
+      const video = document.getElementById("video");
+      const canvas = document.getElementById("canvas");
+      const ctx = canvas.getContext("2d");
+      const bgFileInput = document.getElementById("bgFileInput");
+      const statusPill = document.getElementById("statusPill");
+      const cameraBtn = document.getElementById("cameraBtn");
+      const maskBtn = document.getElementById("maskBtn");
+      const keySelect = document.getElementById("keySelect");
+      const bgBtn = document.getElementById("bgBtn");
+      const delegateBtn = document.getElementById("delegateBtn");
+      const addStringBtn = document.getElementById("addStringBtn");
+      const clearBtn = document.getElementById("clearBtn");
+
+      // Tracking & pluck constants
+      const PINCH_ON = 0.055;
+      const PINCH_OFF = 0.085;
+      const PLUCK_COOLDOWN_MS = 110;
+      const LANDMARK_HOLD_MS = 400;
+      const FACE_HOLD_MS = 350;
+      const FINGERTIPS = [4, 8, 12, 16, 20];
+
+      // MediaPipe 21-point hand skeleton topology
+      const HAND_CONNECTIONS = [
+        [0, 1], [1, 2], [2, 3], [3, 4],
+        [0, 5], [5, 6], [6, 7], [7, 8],
+        [5, 9], [9, 10], [10, 11], [11, 12],
+        [9, 13], [13, 14], [14, 15], [15, 16],
+        [13, 17], [17, 18], [18, 19], [19, 20],
+        [0, 17]
+      ];
+
+      // Distinct pitch/tonality color palette for C, D, Eb, G, Ab
+      const PITCH_COLORS = {
+        "C":  { glow: "rgba(56, 232, 255, 0.72)",  hex: "#38e8ff", pillBorder: "rgba(56, 232, 255, 0.55)" },
+        "D":  { glow: "rgba(74, 222, 128, 0.72)",  hex: "#4ade80", pillBorder: "rgba(74, 222, 128, 0.55)" },
+        "Eb": { glow: "rgba(217, 70, 239, 0.75)",  hex: "#e879f9", pillBorder: "rgba(232, 121, 249, 0.55)" },
+        "G":  { glow: "rgba(251, 191, 36, 0.75)",  hex: "#fbbf24", pillBorder: "rgba(251, 191, 36, 0.55)" },
+        "Ab": { glow: "rgba(251, 113, 133, 0.75)", hex: "#fb7185", pillBorder: "rgba(251, 113, 133, 0.55)" }
+      };
+
+      const KEY_ROOT_MIDI = {
+        "C": 48,
+        "D": 50,
+        "Eb": 51,
+        "G": 55,
+        "Ab": 56
+      };
+
+      const DEGREE_LABELS = ["C", "D", "E♭", "G", "A♭"];
+      const DEGREE_KEYS = ["C", "D", "Eb", "G", "Ab"];
+      const PENTATONIC_SEMITONES = [0, 2, 3, 7, 8];
+
+      // Build 24-note scale for a selected root tonality
+      function buildScale(rootKey) {
+        const rootMidi = KEY_ROOT_MIDI[rootKey] || 48;
+        const scale = [];
+        for (let i = 0; i < 24; i++) {
+          const octOffset = Math.floor(i / 5);
+          const deg = i % 5;
+          const midi = rootMidi + octOffset * 12 + PENTATONIC_SEMITONES[deg];
+          const freq = 440 * Math.pow(2, (midi - 69) / 12);
+          const octave = 3 + octOffset;
+          const pitchKey = DEGREE_KEYS[deg];
+          scale.push({
+            name: DEGREE_LABELS[deg] + octave,
+            pitchKey: pitchKey,
+            freq: freq,
+            color: PITCH_COLORS[pitchKey] || PITCH_COLORS["C"]
+          });
+        }
+        return scale;
+      }
+
+      // Runtime state
+      let viewWidth = window.innerWidth;
+      let viewHeight = window.innerHeight;
+      let currentKey = "C";
+      let currentScale = buildScale(currentKey);
+
+      let customBgImage = null;
+      let customBgUrl = null;
+      let defaultBgImage = null;
+      let defaultBgLoaded = false;
+
+      let maskImage = null;
+      let maskLoaded = false;
+      let maskEnabled = true;
+
+      // Audio, camera, tracking, and interactive string state
+      let audioCtx = null;
+      let masterGain = null;
+      let visionModule = null;
+      let visionResolver = null;
+      let handLandmarker = null;
+      let faceLandmarker = null;
+      let cameraStream = null;
+      let cameraActive = false;
+      let cameraBusy = false;
+      let delegateMode = "CPU";
+      let lastVideoTime = -1;
+      let lastDetectTs = 0;
+      let lastDetectTime = 0;
+      let lastFaceDetectTime = 0;
+      let lastLandmarks = [];
+      let lastFaceLandmarks = null;
+      let smoothMaskPose = null;
+      let activeDraft = null;
+      let isPinchingPair = false;
+      let prevTips = new Map();
+      let prevPointer = null;
+
+      const strings = [];
+      const particles = [];
+
+      // Helper to load an image with optional file:/// fallback when opened directly
+      function loadLocalImage(relUrl, fileFallbackUrl, onSuccess, onFail) {
+        const candidates = [relUrl];
+        if (window.location.protocol === "file:" && fileFallbackUrl) {
+          candidates.push(fileFallbackUrl);
+        }
+        let attempt = 0;
+        function tryLoadNext() {
+          if (attempt >= candidates.length) {
+            if (onFail) onFail();
+            return;
+          }
+          const img = new Image();
+          img.onload = function () {
+            onSuccess(img);
+          };
+          img.onerror = function () {
+            tryLoadNext();
+          };
+          img.src = candidates[attempt++];
+        }
+        tryLoadNext();
+      }
+
+      // Load default background photo (./bg.jpg -> optional file:/// fallback)
+      function initDefaultBackground() {
+        loadLocalImage(
+          DEFAULT_BG_URL,
+          DEFAULT_BG_FILE_FALLBACK,
+          function (img) {
+            defaultBgImage = img;
+            defaultBgLoaded = true;
+          },
+          function () {
+            defaultBgLoaded = false;
+          }
+        );
+      }
+
+      // Load processed transparent cyber face mask (./cyber_mask.png)
+      function initFaceMask() {
+        loadLocalImage(
+          DEFAULT_MASK_URL,
+          DEFAULT_MASK_FILE_FALLBACK,
+          function (img) {
+            maskImage = img;
+            maskLoaded = true;
+          },
+          function () {
+            maskLoaded = false;
+          }
+        );
+      }
+
+      // Deterministic river reflection shimmer seeds (used only if bg.jpg is missing)
+      const shimmerLines = [];
+      for (let i = 0; i < 42; i++) {
+        shimmerLines.push({
+          yFrac: Math.random(),
+          xFrac: Math.random(),
+          wFrac: 0.04 + Math.random() * 0.14,
+          speed: 0.35 + Math.random() * 0.9,
+          alpha: 0.06 + Math.random() * 0.16
+        });
+      }
+
+      let lastFrameTime = performance.now();
+
+      function setStatus(text) {
+        statusPill.textContent = text;
+      }
+
+      function resizeCanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        viewWidth = window.innerWidth;
+        viewHeight = window.innerHeight;
+        canvas.width = Math.max(1, Math.floor(viewWidth * dpr));
+        canvas.height = Math.max(1, Math.floor(viewHeight * dpr));
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      // Initialize 3 default strings across the Dnipro view
+      function initDefaultStrings() {
+        strings.length = 0;
+        const padX = Math.max(28, viewWidth * 0.12);
+        const x1 = padX;
+        const x2 = viewWidth - padX;
+        const presets = [
+          { idx: 5, yFrac: 0.34 },  // C4
+          { idx: 7, yFrac: 0.48 },  // Eb4
+          { idx: 8, yFrac: 0.62 }   // G4
+        ];
+        for (let i = 0; i < presets.length; i++) {
+          const idx = Math.min(currentScale.length - 1, presets[i].idx);
+          const y = viewHeight * presets[i].yFrac;
+          strings.push({
+            x1: x1,
+            y1: y,
+            x2: x2,
+            y2: y,
+            scaleIdx: idx,
+            note: currentScale[idx],
+            amp: 0,
+            phase: 0,
+            lastPluck: 0
+          });
+        }
+      }
+
+      // Retune existing strings when the user changes tonality/key
+      function retuneStringsToCurrentKey() {
+        currentScale = buildScale(currentKey);
+        for (let i = 0; i < strings.length; i++) {
+          const idx = Math.max(0, Math.min(currentScale.length - 1, strings[i].scaleIdx || 0));
+          strings[i].scaleIdx = idx;
+          strings[i].note = currentScale[idx];
+        }
+      }
+
+      // Fallback stylized Kyiv Livoberezhna background (only if bg.jpg cannot be loaded)
+      function drawStylizedLivoberezhnaBackground(now) {
+        const t = now * 0.001;
+        const horizonY = viewHeight * 0.56;
+
+        // Twilight sky gradient
+        const sky = ctx.createLinearGradient(0, 0, 0, horizonY);
+        sky.addColorStop(0, "#090e1c");
+        sky.addColorStop(0.55, "#162447");
+        sky.addColorStop(1, "#2a355b");
+        ctx.fillStyle = sky;
+        ctx.fillRect(0, 0, viewWidth, horizonY + 2);
+
+        // Soft sunset/city glow on horizon
+        const glow = ctx.createRadialGradient(
+          viewWidth * 0.52, horizonY, 10,
+          viewWidth * 0.52, horizonY, viewWidth * 0.55
+        );
+        glow.addColorStop(0, "rgba(251, 191, 36, 0.16)");
+        glow.addColorStop(0.45, "rgba(56, 189, 248, 0.09)");
+        glow.addColorStop(1, "rgba(15, 23, 42, 0)");
+        ctx.fillStyle = glow;
+        ctx.fillRect(0, 0, viewWidth, horizonY + 40);
+
+        // Distant right-bank silhouette (Pechersk hills & spire hints)
+        ctx.fillStyle = "#0e1629";
+        ctx.beginPath();
+        ctx.moveTo(0, horizonY);
+        ctx.lineTo(0, horizonY - 26);
+        ctx.lineTo(viewWidth * 0.12, horizonY - 38);
+        ctx.lineTo(viewWidth * 0.24, horizonY - 22);
+        ctx.lineTo(viewWidth * 0.36, horizonY - 46);
+        ctx.lineTo(viewWidth * 0.44, horizonY - 34);
+        ctx.lineTo(viewWidth * 0.58, horizonY - 54);
+        ctx.lineTo(viewWidth * 0.72, horizonY - 28);
+        ctx.lineTo(viewWidth * 0.86, horizonY - 40);
+        ctx.lineTo(viewWidth, horizonY - 24);
+        ctx.lineTo(viewWidth, horizonY);
+        ctx.closePath();
+        ctx.fill();
+
+        // Bridge silhouette across the Dnipro (Metro / Paton inspired arches & pylons)
+        const bridgeY = horizonY - 12;
+        ctx.save();
+        ctx.strokeStyle = "rgba(15, 23, 42, 0.92)";
+        ctx.lineWidth = Math.max(3, viewHeight * 0.006);
+        ctx.beginPath();
+        ctx.moveTo(0, bridgeY);
+        ctx.lineTo(viewWidth, bridgeY - 6);
+        ctx.stroke();
+
+        // Bridge deck lights
+        ctx.fillStyle = "rgba(253, 224, 71, 0.48)";
+        for (let x = 16; x < viewWidth; x += 28) {
+          ctx.fillRect(x, bridgeY - 8, 5, 2);
+        }
+
+        // Support pylons & cable/arch hints
+        const pylons = [0.22, 0.48, 0.76];
+        ctx.fillStyle = "#0b1120";
+        for (let i = 0; i < pylons.length; i++) {
+          const px = viewWidth * pylons[i];
+          ctx.fillRect(px - 3, bridgeY - 34, 6, 42);
+          ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(px, bridgeY - 32);
+          ctx.lineTo(px - viewWidth * 0.08, bridgeY - 2);
+          ctx.moveTo(px, bridgeY - 32);
+          ctx.lineTo(px + viewWidth * 0.08, bridgeY - 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Dnipro river surface
+        const river = ctx.createLinearGradient(0, horizonY, 0, viewHeight);
+        river.addColorStop(0, "#0d1b33");
+        river.addColorStop(0.55, "#091224");
+        river.addColorStop(1, "#050914");
+        ctx.fillStyle = river;
+        ctx.fillRect(0, horizonY, viewWidth, viewHeight - horizonY);
+
+        // Animated water reflections
+        ctx.save();
+        for (let i = 0; i < shimmerLines.length; i++) {
+          const s = shimmerLines[i];
+          const y = horizonY + 8 + s.yFrac * (viewHeight - horizonY) * 0.78;
+          const drift = Math.sin(t * s.speed + i) * 18;
+          const x = ((s.xFrac * viewWidth + drift) % viewWidth + viewWidth) % viewWidth;
+          const w = s.wFrac * viewWidth;
+          ctx.fillStyle = "rgba(125, 211, 252, " + s.alpha + ")";
+          ctx.fillRect(x, y, w, 2);
+        }
+        ctx.restore();
+
+        // Foreground Livoberezhna embankment parapet
+        const bankY = viewHeight * 0.88;
+        ctx.fillStyle = "#060913";
+        ctx.beginPath();
+        ctx.moveTo(0, viewHeight);
+        ctx.lineTo(0, bankY);
+        ctx.lineTo(viewWidth, bankY - 10);
+        ctx.lineTo(viewWidth, viewHeight);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle dark contrast overlay so strings and skeleton pop
+        ctx.fillStyle = "rgba(5, 8, 18, 0.34)";
+        ctx.fillRect(0, 0, viewWidth, viewHeight);
+      }
+
+      // Compute cover-fit geometry for live mirrored camera video on canvas
+      function getVideoCoverTransform() {
+        const vw = video.videoWidth || 640;
+        const vh = video.videoHeight || 480;
+        const scale = Math.max(viewWidth / vw, viewHeight / vh);
+        const dw = vw * scale;
+        const dh = vh * scale;
+        const dx = (viewWidth - dw) * 0.5;
+        const dy = (viewHeight - dh) * 0.5;
+        return { vw: vw, vh: vh, dw: dw, dh: dh, dx: dx, dy: dy };
+      }
+
+      function mapLandmarkToCanvas(p, vt) {
+        return {
+          x: vt.dx + (1 - p.x) * vt.dw,
+          y: vt.dy + p.y * vt.dh
+        };
+      }
+
+      // Draw live mirrored camera feed (when active so the body is visible),
+      // otherwise draw custom photo, default ./bg.jpg, or stylized fallback.
+      function drawBackground(now, vt) {
+        if (cameraActive && vt && video.readyState >= 2 && video.videoWidth > 0) {
+          ctx.save();
+          ctx.translate(viewWidth, 0);
+          ctx.scale(-1, 1);
+          // Mirror horizontally around viewWidth so it matches mapLandmarkToCanvas()
+          ctx.drawImage(video, viewWidth - vt.dx - vt.dw, vt.dy, vt.dw, vt.dh);
+          ctx.restore();
+          return;
+        }
+
+        const activeImg =
+          customBgImage && customBgImage.complete && customBgImage.naturalWidth > 0
+            ? customBgImage
+            : defaultBgLoaded && defaultBgImage && defaultBgImage.complete && defaultBgImage.naturalWidth > 0
+              ? defaultBgImage
+              : null;
+
+        if (activeImg) {
+          const iw = activeImg.naturalWidth;
+          const ih = activeImg.naturalHeight;
+          const scale = Math.max(viewWidth / iw, viewHeight / ih);
+          const dw = iw * scale;
+          const dh = ih * scale;
+          const dx = (viewWidth - dw) * 0.5;
+          const dy = (viewHeight - dh) * 0.5;
+          ctx.drawImage(activeImg, dx, dy, dw, dh);
+        } else {
+          drawStylizedLivoberezhnaBackground(now);
+        }
+      }
+
+      // Web Audio API initialization with DynamicsCompressor
+      function ensureAudio() {
+        try {
+          if (!audioCtx) {
+            const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+            if (!AudioContextClass) return false;
+            audioCtx = new AudioContextClass();
+            const compressor = audioCtx.createDynamicsCompressor();
+            compressor.threshold.value = -14;
+            compressor.knee.value = 18;
+            compressor.ratio.value = 6;
+            masterGain = audioCtx.createGain();
+            masterGain.gain.value = 0.7;
+            masterGain.connect(compressor);
+            compressor.connect(audioCtx.destination);
+          }
+          if (audioCtx.state === "suspended") {
+            audioCtx.resume().catch(function () {});
+          }
+          return true;
+        } catch (_) {
+          return false;
+        }
+      }
+
+      // Karplus-Strong plucked string synthesis
+      function playKarplusStrong(freq, velocity) {
+        if (!ensureAudio() || !audioCtx) return;
+        try {
+          const sampleRate = audioCtx.sampleRate;
+          const duration = 2.0;
+          const totalSamples = Math.floor(sampleRate * duration);
+          const buffer = audioCtx.createBuffer(1, totalSamples, sampleRate);
+          const data = buffer.getChannelData(0);
+
+          const period = Math.max(2, Math.floor(sampleRate / freq));
+          const delayLine = new Float32Array(period);
+          for (let i = 0; i < period; i++) {
+            delayLine[i] = Math.random() * 2 - 1;
+          }
+
+          const vel = Math.min(1, Math.max(0.15, velocity || 0.7));
+          const damping = 0.992 + vel * 0.004;
+          const brightness = 0.35 + vel * 0.3;
+
+          let idx = 0;
+          for (let i = 0; i < totalSamples; i++) {
+            const curr = delayLine[idx];
+            const next = delayLine[(idx + 1) % period];
+            data[i] = curr;
+            delayLine[idx] = (curr * brightness + next * (1 - brightness)) * damping;
+            idx = (idx + 1) % period;
+          }
+
+          const src = audioCtx.createBufferSource();
+          src.buffer = buffer;
+
+          const gain = audioCtx.createGain();
+          const peak = Math.min(0.88, 0.25 + vel * 0.6);
+          gain.gain.setValueAtTime(peak, audioCtx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+
+          src.connect(gain);
+          gain.connect(masterGain);
+          src.start();
+        } catch (_) {
+          // Ignore transient audio errors on restricted iframes
+        }
+      }
+
+      function dist2D(a, b) {
+        return Math.hypot(a.x - b.x, a.y - b.y);
+      }
+
+      function segmentsIntersect(a, b, c, d) {
+        const ccw = function (p1, p2, p3) {
+          return (p3.y - p1.y) * (p2.x - p1.x) > (p2.y - p1.y) * (p3.x - p1.x);
+        };
+        return ccw(a, c, d) !== ccw(b, c, d) && ccw(a, b, c) !== ccw(a, b, d);
+      }
+
+      function getScaleIndexFromLength(pxLen) {
+        const minLen = 65;
+        const maxLen = Math.max(minLen + 1, Math.min(viewWidth, viewHeight) * 0.92);
+        const norm = Math.max(0, Math.min(1, (pxLen - minLen) / (maxLen - minLen)));
+        return Math.round((1 - norm) * (currentScale.length - 1));
+      }
+
+      function spawnSparks(x, y, count, colorHex) {
+        for (let i = 0; i < count; i++) {
+          const angle = Math.random() * Math.PI * 2;
+          const speed = 1.5 + Math.random() * 4.5;
+          particles.push({
+            x: x,
+            y: y,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed,
+            life: 1,
+            decay: 0.025 + Math.random() * 0.03,
+            color: colorHex || "#7ce7ff"
+          });
+        }
+      }
+
+      function checkPluck(prev, curr, now) {
+        if (!prev || now - prev.t > 160) return;
+        for (let i = 0; i < strings.length; i++) {
+          const s = strings[i];
+          if (now - s.lastPluck < PLUCK_COOLDOWN_MS) continue;
+          const a = { x: s.x1, y: s.y1 };
+          const b = { x: s.x2, y: s.y2 };
+          if (segmentsIntersect(prev, curr, a, b)) {
+            const dtSec = Math.max(0.016, (now - prev.t) / 1000);
+            const speed = Math.hypot(curr.x - prev.x, curr.y - prev.y) / dtSec;
+            const velocity = Math.min(1, Math.max(0.25, speed / 1300));
+            s.amp = 10 + velocity * 22;
+            s.phase = 0;
+            s.lastPluck = now;
+            playKarplusStrong(s.note.freq, velocity);
+            spawnSparks(curr.x, curr.y, 10 + Math.round(velocity * 10), s.note.color.hex);
+          }
+        }
+      }
+
+      // Pointer/touch swipe interaction
+      function getCanvasPoint(e) {
+        const rect = canvas.getBoundingClientRect();
+        return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+      }
+
+      canvas.addEventListener("pointerdown", function (e) {
+        ensureAudio();
+        const pt = getCanvasPoint(e);
+        prevPointer = { x: pt.x, y: pt.y, t: performance.now() };
+      });
+
+      canvas.addEventListener("pointermove", function (e) {
+        if (!prevPointer && e.buttons === 0 && e.pointerType === "mouse") return;
+        const pt = getCanvasPoint(e);
+        const now = performance.now();
+        const curr = { x: pt.x, y: pt.y, t: now };
+        if (prevPointer) {
+          checkPluck(prevPointer, curr, now);
+        }
+        prevPointer = curr;
+      });
+
+      canvas.addEventListener("pointerup", function () {
+        prevPointer = null;
+      });
+      canvas.addEventListener("pointercancel", function () {
+        prevPointer = null;
+      });
+
+      function drawNotePill(label, x, y, colorObj) {
+        ctx.save();
+        ctx.font = "600 12px Inter, -apple-system, sans-serif";
+        const tw = ctx.measureText(label).width;
+        const pw = tw + 14;
+        const ph = 22;
+        const rx = x - pw / 2;
+        const ry = y - ph / 2;
+
+        ctx.fillStyle = "rgba(7, 11, 22, 0.84)";
+        ctx.strokeStyle = colorObj.pillBorder;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.roundRect(rx, ry, pw, ph, 11);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = colorObj.hex;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, x, y + 0.5);
+        ctx.restore();
+      }
+
+      function drawStrings(dt) {
+        for (let i = 0; i < strings.length; i++) {
+          const s = strings[i];
+          const colorObj = s.note.color || PITCH_COLORS["C"];
+          const mx = (s.x1 + s.x2) * 0.5;
+          const my = (s.y1 + s.y2) * 0.5;
+          const dx = s.x2 - s.x1;
+          const dy = s.y2 - s.y1;
+          const len = Math.hypot(dx, dy) || 1;
+          const nx = -dy / len;
+          const ny = dx / len;
+
+          let offset = 0;
+          if (s.amp > 0.25) {
+            s.phase += dt * 44;
+            offset = Math.sin(s.phase) * s.amp;
+            s.amp *= Math.pow(0.06, dt);
+          } else {
+            s.amp = 0;
+          }
+
+          const glow = Math.min(1, s.amp / 16);
+          const cx = mx + nx * offset;
+          const cy = my + ny * offset;
+
+          ctx.save();
+          // Pitch-colored outer glow
+          ctx.beginPath();
+          ctx.moveTo(s.x1, s.y1);
+          ctx.quadraticCurveTo(cx, cy, s.x2, s.y2);
+          ctx.strokeStyle = colorObj.glow;
+          ctx.lineWidth = 6 + glow * 5;
+          ctx.lineCap = "round";
+          ctx.shadowColor = colorObj.hex;
+          ctx.shadowBlur = 14 + glow * 16;
+          ctx.stroke();
+
+          // Crisp white core
+          ctx.shadowBlur = 0;
+          ctx.beginPath();
+          ctx.moveTo(s.x1, s.y1);
+          ctx.quadraticCurveTo(cx, cy, s.x2, s.y2);
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 2.6 + glow * 1.4;
+          ctx.stroke();
+
+          // Endpoint knots
+          ctx.fillStyle = colorObj.hex;
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(s.x1, s.y1, 5.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(s.x2, s.y2, 5.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+
+          drawNotePill(s.note.name, mx, my - 20, colorObj);
+        }
+
+        // Active dashed draft string while pinching with both hands
+        if (activeDraft) {
+          const len = Math.hypot(activeDraft.x2 - activeDraft.x1, activeDraft.y2 - activeDraft.y1);
+          const idx = getScaleIndexFromLength(len);
+          const note = currentScale[idx];
+          const colorObj = note.color;
+          const mx = (activeDraft.x1 + activeDraft.x2) * 0.5;
+          const my = (activeDraft.y1 + activeDraft.y2) * 0.5;
+
+          ctx.save();
+          ctx.setLineDash([10, 8]);
+          ctx.beginPath();
+          ctx.moveTo(activeDraft.x1, activeDraft.y1);
+          ctx.lineTo(activeDraft.x2, activeDraft.y2);
+          ctx.strokeStyle = colorObj.hex;
+          ctx.lineWidth = 3.5;
+          ctx.lineCap = "round";
+          ctx.shadowColor = colorObj.hex;
+          ctx.shadowBlur = 18;
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          ctx.shadowBlur = 0;
+          ctx.fillStyle = colorObj.hex;
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(activeDraft.x1, activeDraft.y1, 7, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(activeDraft.x2, activeDraft.y2, 7, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+
+          drawNotePill(note.name, mx, my - 22, colorObj);
+        }
+      }
+
+      // Shortest-angle interpolation so head tilt wraps smoothly around +/-PI
+      function lerpAngle(a, b, t) {
+        let diff = b - a;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        return a + diff * t;
+      }
+
+      // Draw transparent face_mask.png aligned & rotated to MediaPipe FaceLandmarker pose
+      // using measured iris anchors and FPS-independent smoothing.
+      function drawFaceMask(faceLm, vt, dt) {
+        if (!maskEnabled || !maskLoaded || !maskImage || !faceLm || faceLm.length < 455) return;
+
+        // Eye center midpoints using outer/inner corners
+        const rOuter = mapLandmarkToCanvas(faceLm[33], vt);
+        const rInner = mapLandmarkToCanvas(faceLm[133], vt);
+        const lInner = mapLandmarkToCanvas(faceLm[362], vt);
+        const lOuter = mapLandmarkToCanvas(faceLm[263], vt);
+
+        const eyeA = { x: (rOuter.x + rInner.x) * 0.5, y: (rOuter.y + rInner.y) * 0.5 };
+        const eyeB = { x: (lInner.x + lOuter.x) * 0.5, y: (lInner.y + lOuter.y) * 0.5 };
+        const leftEye = eyeA.x < eyeB.x ? eyeA : eyeB;
+        const rightEye = eyeA.x < eyeB.x ? eyeB : eyeA;
+
+        const forehead = mapLandmarkToCanvas(faceLm[10], vt);
+        const chin = mapLandmarkToCanvas(faceLm[152], vt);
+
+        const targetX = (leftEye.x + rightEye.x) * 0.5;
+        const targetY = (leftEye.y + rightEye.y) * 0.5;
+        const targetAngle = Math.atan2(rightEye.y - leftEye.y, rightEye.x - leftEye.x);
+
+        const eyeDist = Math.hypot(rightEye.x - leftEye.x, rightEye.y - leftEye.y);
+        const faceH = Math.hypot(chin.x - forehead.x, chin.y - forehead.y);
+        const maskAspect = maskImage.naturalHeight / maskImage.naturalWidth;
+
+        // Combine eye spacing and forehead-to-chin height so scale stays stable on head turns
+        const targetWidth = Math.max(eyeDist / MASK_EYE_SPACING_RATIO, (faceH * 2.05) / maskAspect);
+        const targetHeight = targetWidth * maskAspect;
+
+        if (!smoothMaskPose) {
+          smoothMaskPose = {
+            x: targetX,
+            y: targetY,
+            w: targetWidth,
+            h: targetHeight,
+            angle: targetAngle
+          };
+        } else {
+          // Frame-rate-independent exponential smoothing
+          const alpha = 1 - Math.exp(-16 * dt);
+          smoothMaskPose.x += (targetX - smoothMaskPose.x) * alpha;
+          smoothMaskPose.y += (targetY - smoothMaskPose.y) * alpha;
+          smoothMaskPose.w += (targetWidth - smoothMaskPose.w) * alpha;
+          smoothMaskPose.h += (targetHeight - smoothMaskPose.h) * alpha;
+          smoothMaskPose.angle = lerpAngle(smoothMaskPose.angle, targetAngle, alpha);
+        }
+
+        ctx.save();
+        ctx.translate(smoothMaskPose.x, smoothMaskPose.y);
+        ctx.rotate(smoothMaskPose.angle);
+        ctx.drawImage(
+          maskImage,
+          -smoothMaskPose.w * MASK_ANCHOR_X,
+          -smoothMaskPose.h * MASK_ANCHOR_Y,
+          smoothMaskPose.w,
+          smoothMaskPose.h
+        );
+        ctx.restore();
+      }
+
+      // 21-point hand skeleton with square joints and pinch ring
+      function drawHandSkeleton(lm, vt) {
+        const pts = lm.map(function (p) {
+          return mapLandmarkToCanvas(p, vt);
+        });
+
+        ctx.save();
+        ctx.strokeStyle = "rgba(124, 231, 255, 0.9)";
+        ctx.lineWidth = 2.4;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        for (let i = 0; i < HAND_CONNECTIONS.length; i++) {
+          const a = HAND_CONNECTIONS[i][0];
+          const b = HAND_CONNECTIONS[i][1];
+          ctx.moveTo(pts[a].x, pts[a].y);
+          ctx.lineTo(pts[b].x, pts[b].y);
+        }
+        ctx.stroke();
+
+        if (dist2D(lm[4], lm[8]) < PINCH_ON) {
+          const px = (pts[4].x + pts[8].x) * 0.5;
+          const py = (pts[4].y + pts[8].y) * 0.5;
+          ctx.beginPath();
+          ctx.arc(px, py, 14, 0, Math.PI * 2);
+          ctx.strokeStyle = "#7ce7ff";
+          ctx.lineWidth = 2.5;
+          ctx.shadowColor = "#7ce7ff";
+          ctx.shadowBlur = 16;
+          ctx.stroke();
+          ctx.shadowBlur = 0;
+        }
+
+        for (let i = 0; i < pts.length; i++) {
+          const isTip = FINGERTIPS.indexOf(i) !== -1;
+          const size = isTip ? 10 : 8;
+          const half = size * 0.5;
+          ctx.fillStyle = isTip ? "#38e8ff" : "#ffffff";
+          ctx.strokeStyle = isTip ? "#ffffff" : "#7ce7ff";
+          ctx.lineWidth = 1.6;
+          ctx.shadowColor = isTip ? "#38e8ff" : "transparent";
+          ctx.shadowBlur = isTip ? 10 : 0;
+          ctx.fillRect(pts[i].x - half, pts[i].y - half, size, size);
+          ctx.strokeRect(pts[i].x - half, pts[i].y - half, size, size);
+        }
+        ctx.restore();
+      }
+
+      function drawParticles() {
+        for (let i = particles.length - 1; i >= 0; i--) {
+          const p = particles[i];
+          p.x += p.vx;
+          p.y += p.vy;
+          p.life -= p.decay;
+          if (p.life <= 0) {
+            particles.splice(i, 1);
+            continue;
+          }
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, p.life);
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 2.5 * p.life, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      // MediaPipe HandLandmarker + FaceLandmarker lifecycle (same @mediapipe/tasks-vision package)
+      async function createLandmarkers() {
+        if (!visionModule) {
+          visionModule = await import(
+            "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs"
+          );
+        }
+        if (!visionResolver) {
+          visionResolver = await visionModule.FilesetResolver.forVisionTasks(
+            "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+          );
+        }
+        if (handLandmarker && typeof handLandmarker.close === "function") {
+          handLandmarker.close();
+          handLandmarker = null;
+        }
+        if (faceLandmarker && typeof faceLandmarker.close === "function") {
+          faceLandmarker.close();
+          faceLandmarker = null;
+        }
+
+        const results = await Promise.all([
+          visionModule.HandLandmarker.createFromOptions(visionResolver, {
+            baseOptions: {
+              modelAssetPath:
+                "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+              delegate: delegateMode
+            },
+            runningMode: "VIDEO",
+            numHands: 2
+          }),
+          visionModule.FaceLandmarker.createFromOptions(visionResolver, {
+            baseOptions: {
+              modelAssetPath:
+                "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+              delegate: delegateMode
+            },
+            runningMode: "VIDEO",
+            numFaces: 1
+          })
+        ]);
+
+        handLandmarker = results[0];
+        faceLandmarker = results[1];
+      }
+
+      function stopCamera() {
+        cameraActive = false;
+        if (cameraStream) {
+          cameraStream.getTracks().forEach(function (t) {
+            t.stop();
+          });
+          cameraStream = null;
+        }
+        video.srcObject = null;
+        lastLandmarks = [];
+        lastFaceLandmarks = null;
+        smoothMaskPose = null;
+        activeDraft = null;
+        isPinchingPair = false;
+        prevTips = new Map();
+        cameraBtn.textContent = "Enable Camera";
+        setStatus("Camera off · swipe strings");
+      }
+
+      async function startCamera() {
+        if (cameraBusy) return;
+        cameraBusy = true;
+        cameraBtn.disabled = true;
+        ensureAudio();
+        setStatus("Requesting camera access...");
+
+        try {
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            throw new Error("Camera is unavailable in this browser or iframe");
+          }
+
+          cameraStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } },
+            audio: false
+          });
+          video.srcObject = cameraStream;
+          await video.play();
+
+          setStatus("Loading hand & face tracking (" + delegateMode + ")...");
+          await createLandmarkers();
+
+          cameraActive = true;
+          cameraBtn.textContent = "Disable Camera";
+          setStatus("Camera live (" + delegateMode + ") · face mask active");
+        } catch (err) {
+          stopCamera();
+          const msg = err && err.message ? err.message : String(err);
+          if (/permission|denied|notallowed/i.test(msg)) {
+            setStatus("Camera permission denied. Check browser or iframe settings.");
+          } else {
+            setStatus("Camera error: " + msg);
+          }
+        } finally {
+          cameraBusy = false;
+          cameraBtn.disabled = false;
+        }
+      }
+
+      // Controls
+      cameraBtn.addEventListener("click", function () {
+        if (cameraActive) {
+          stopCamera();
+        } else {
+          startCamera();
+        }
+      });
+
+      maskBtn.addEventListener("click", function () {
+        maskEnabled = !maskEnabled;
+        maskBtn.textContent = maskEnabled ? "Mask: ON" : "Mask: OFF";
+        if (!maskEnabled) {
+          smoothMaskPose = null;
+        }
+        setStatus(maskEnabled ? "Face mask enabled" : "Face mask disabled");
+      });
+
+      keySelect.addEventListener("change", function () {
+        currentKey = keySelect.value;
+        retuneStringsToCurrentKey();
+        setStatus("Key: " + currentKey + " pent");
+      });
+
+      bgBtn.addEventListener("click", function () {
+        bgFileInput.click();
+      });
+
+      bgFileInput.addEventListener("change", function () {
+        const file = bgFileInput.files && bgFileInput.files[0];
+        if (!file) return;
+        if (customBgUrl) {
+          URL.revokeObjectURL(customBgUrl);
+          customBgUrl = null;
+        }
+        customBgUrl = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = function () {
+          customBgImage = img;
+          setStatus("Background loaded: " + file.name);
+        };
+        img.onerror = function () {
+          setStatus("Failed to load background photo");
+        };
+        img.src = customBgUrl;
+      });
+
+      delegateBtn.addEventListener("click", async function () {
+        delegateMode = delegateMode === "CPU" ? "GPU" : "CPU";
+        delegateBtn.textContent = delegateMode;
+        if (cameraActive && !cameraBusy) {
+          cameraBusy = true;
+          setStatus("Switching to " + delegateMode + "...");
+          try {
+            await createLandmarkers();
+            setStatus("Camera live (" + delegateMode + ") · face mask active");
+          } catch (err) {
+            setStatus(delegateMode + " error: " + (err.message || err));
+          } finally {
+            cameraBusy = false;
+          }
+        }
+      });
+
+      addStringBtn.addEventListener("click", function () {
+        ensureAudio();
+        const padX = Math.max(32, viewWidth * 0.12);
+        const x1 = padX + Math.random() * Math.max(20, viewWidth * 0.15);
+        const x2 = viewWidth - padX - Math.random() * Math.max(20, viewWidth * 0.15);
+        const y1 = viewHeight * (0.22 + Math.random() * 0.5);
+        const y2 = y1 + (Math.random() - 0.5) * (viewHeight * 0.14);
+        const idx = Math.floor(Math.random() * currentScale.length);
+        const note = currentScale[idx];
+        strings.push({
+          x1: x1,
+          y1: y1,
+          x2: x2,
+          y2: y2,
+          scaleIdx: idx,
+          note: note,
+          amp: 14,
+          phase: 0,
+          lastPluck: performance.now()
+        });
+        playKarplusStrong(note.freq, 0.7);
+        spawnSparks((x1 + x2) * 0.5, (y1 + y2) * 0.5, 12, note.color.hex);
+      });
+
+      clearBtn.addEventListener("click", function () {
+        strings.length = 0;
+        particles.length = 0;
+        activeDraft = null;
+        isPinchingPair = false;
+      });
+
+      // Main animation loop
+      function renderLoop(now) {
+        requestAnimationFrame(renderLoop);
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameTime) / 1000));
+        lastFrameTime = now;
+
+        const vt = cameraActive && video.videoWidth > 0 ? getVideoCoverTransform() : null;
+        ctx.clearRect(0, 0, viewWidth, viewHeight);
+        drawBackground(now, vt);
+
+        if (
+          cameraActive &&
+          video.readyState >= 2 &&
+          video.videoWidth > 0 &&
+          video.currentTime !== lastVideoTime
+        ) {
+          lastVideoTime = video.currentTime;
+          const ts = Math.max(lastDetectTs + 1, performance.now());
+          lastDetectTs = ts;
+          if (handLandmarker) {
+            try {
+              const results = handLandmarker.detectForVideo(video, ts);
+              if (results && Array.isArray(results.landmarks) && results.landmarks.length > 0) {
+                lastLandmarks = results.landmarks;
+                lastDetectTime = now;
+              }
+            } catch (_) {
+              // Keep cached landmarks across transient frame errors
+            }
+          }
+          if (faceLandmarker && maskEnabled) {
+            try {
+              const faceResults = faceLandmarker.detectForVideo(video, ts);
+              if (faceResults && Array.isArray(faceResults.faceLandmarks) && faceResults.faceLandmarks.length > 0) {
+                lastFaceLandmarks = faceResults.faceLandmarks[0];
+                lastFaceDetectTime = now;
+              }
+            } catch (_) {
+              // Keep cached face pose across transient frame errors
+            }
+          }
+        }
+
+        const hasFreshFace =
+          cameraActive &&
+          maskEnabled &&
+          lastFaceLandmarks &&
+          now - lastFaceDetectTime <= FACE_HOLD_MS;
+        if (hasFreshFace && vt) {
+          drawFaceMask(lastFaceLandmarks, vt, dt);
+        } else if (!hasFreshFace) {
+          smoothMaskPose = null;
+        }
+
+        const hasFreshHands =
+          cameraActive && lastLandmarks.length > 0 && now - lastDetectTime <= LANDMARK_HOLD_MS;
+        const hands = hasFreshHands ? lastLandmarks : [];
+
+        if (hands.length > 0 && vt) {
+          for (let i = 0; i < hands.length; i++) {
+            drawHandSkeleton(hands[i], vt);
+          }
+
+          if (hands.length === 2) {
+            // Scale- & aspect-ratio-invariant pinch metric normalized by palm size in canvas px
+            const pinchRatio = function (lm) {
+              const thumb = mapLandmarkToCanvas(lm[4], vt);
+              const index = mapLandmarkToCanvas(lm[8], vt);
+              const wrist = mapLandmarkToCanvas(lm[0], vt);
+              const midMcp = mapLandmarkToCanvas(lm[9], vt);
+              const palm = Math.max(1, dist2D(wrist, midMcp));
+              return dist2D(thumb, index) / palm;
+            };
+            const r0 = pinchRatio(hands[0]);
+            const r1 = pinchRatio(hands[1]);
+            const threshold = isPinchingPair ? 0.56 : 0.38;
+            const bothPinching = r0 < threshold && r1 < threshold;
+
+            if (bothPinching) {
+              isPinchingPair = true;
+              const p0 = mapLandmarkToCanvas(
+                { x: (hands[0][4].x + hands[0][8].x) * 0.5, y: (hands[0][4].y + hands[0][8].y) * 0.5 },
+                vt
+              );
+              const p1 = mapLandmarkToCanvas(
+                { x: (hands[1][4].x + hands[1][8].x) * 0.5, y: (hands[1][4].y + hands[1][8].y) * 0.5 },
+                vt
+              );
+              activeDraft = { x1: p0.x, y1: p0.y, x2: p1.x, y2: p1.y };
+            } else if (isPinchingPair && activeDraft) {
+              const len = Math.hypot(
+                activeDraft.x2 - activeDraft.x1,
+                activeDraft.y2 - activeDraft.y1
+              );
+              if (len > 45) {
+                const idx = getScaleIndexFromLength(len);
+                const note = currentScale[idx];
+                strings.push({
+                  x1: activeDraft.x1,
+                  y1: activeDraft.y1,
+                  x2: activeDraft.x2,
+                  y2: activeDraft.y2,
+                  scaleIdx: idx,
+                  note: note,
+                  amp: 14,
+                  phase: 0,
+                  lastPluck: now
+                });
+                playKarplusStrong(note.freq, 0.65);
+                spawnSparks(
+                  (activeDraft.x1 + activeDraft.x2) * 0.5,
+                  (activeDraft.y1 + activeDraft.y2) * 0.5,
+                  14,
+                  note.color.hex
+                );
+              }
+              activeDraft = null;
+              isPinchingPair = false;
+            }
+          } else if (isPinchingPair && activeDraft) {
+            activeDraft = null;
+            isPinchingPair = false;
+          }
+
+          const nextTips = new Map();
+          if (!activeDraft) {
+            for (let hIdx = 0; hIdx < hands.length; hIdx++) {
+              const lm = hands[hIdx];
+              for (let j = 0; j < FINGERTIPS.length; j++) {
+                const tIdx = FINGERTIPS[j];
+                const key = hIdx + "_" + tIdx;
+                const mapped = mapLandmarkToCanvas(lm[tIdx], vt);
+                const curr = {
+                  x: mapped.x,
+                  y: mapped.y,
+                  t: now
+                };
+                const prev = prevTips.get(key);
+                if (prev) {
+                  checkPluck(prev, curr, now);
+                }
+                nextTips.set(key, curr);
+              }
+            }
+          }
+          prevTips = nextTips;
+        } else if (isPinchingPair) {
+          activeDraft = null;
+          isPinchingPair = false;
+        }
+
+        drawStrings(dt);
+        drawParticles();
+      }
+
+      window.addEventListener("resize", resizeCanvas);
+      resizeCanvas();
+      initDefaultBackground();
+      initFaceMask();
+      initDefaultStrings();
+      requestAnimationFrame(renderLoop);
+    })();
+  </script>
+</body>
+</html>
