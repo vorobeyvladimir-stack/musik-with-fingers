@@ -68,6 +68,11 @@
   <!-- Hidden file picker for custom background photo -->
   <input id="bgFileInput" type="file" accept="image/*" class="hidden" />
 
+  <!-- Top compact status pill (shown only when a status message is set) -->
+  <div class="fixed top-4 inset-x-3 z-40 flex justify-center pointer-events-none">
+    <div id="statusPill" class="hidden max-w-full rounded-full bg-slate-950/75 backdrop-blur-md border border-sky-200/20 px-4 py-2 text-xs sm:text-sm font-medium text-sky-50 shadow-lg text-center truncate"></div>
+  </div>
+
   <!-- Bottom control bar -->
   <div id="controls" class="fixed bottom-5 inset-x-3 z-50 flex flex-wrap items-center justify-center gap-2 pointer-events-auto">
     <button id="cameraBtn" type="button" class="tap-btn rounded-2xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-semibold text-xs sm:text-sm px-4 py-3 shadow-lg shadow-sky-500/25 active:scale-95 transition">
@@ -134,6 +139,7 @@
       const canvas = document.getElementById("canvas");
       const ctx = canvas.getContext("2d");
       const bgFileInput = document.getElementById("bgFileInput");
+      const statusPill = document.getElementById("statusPill");
       const cameraBtn = document.getElementById("cameraBtn");
       const maskSelect = document.getElementById("maskSelect");
       const virtualBgBtn = document.getElementById("virtualBgBtn");
@@ -366,7 +372,10 @@
 
       let lastFrameTime = performance.now();
 
-      function setStatus() {}
+      function setStatus(text) {
+        statusPill.textContent = text || "";
+        statusPill.classList.toggle("hidden", !text);
+      }
 
       function resizeCanvas() {
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
