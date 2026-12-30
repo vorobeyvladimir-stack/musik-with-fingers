@@ -118,16 +118,16 @@
       const DEFAULT_BG_URL = "./bg.jpg";
       const DEFAULT_BG_FILE_FALLBACK = "file:///F:/Dev/mus/bg.jpg";
 
-      // Processed transparent face mask (face_mask.png in F:\Dev\mus\)
-      const DEFAULT_MASK_URL = "./face_mask.png";
-      const DEFAULT_MASK_FILE_FALLBACK = "file:///F:/Dev/mus/face_mask.png";
+      // High-res portrait texture for 468-point 3D Face Mesh warping (harley_face.jpg in F:\Dev\mus\)
+      const DEFAULT_MASK_URL = "./harley_face.jpg";
+      const DEFAULT_MASK_FILE_FALLBACK = "file:///F:/Dev/mus/harley_face.jpg";
 
-      // Measured anchor points inside padded face_mask.png (640 x 643)
-      const MASK_ANCHOR_X = 0.503;
-      const MASK_ANCHOR_Y = 0.319;
-      const MASK_EYE_SPACING_RATIO = 0.384;
-      // 1.42 generously covers full forehead, temples, cheeks, and chin while staying eye-locked
-      const MASK_SCALE = 1.42;
+      // Official MediaPipe ordered 36-vertex outer face oval contour
+      const FACE_OVAL_INDICES = [
+        10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288,
+        397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136,
+        172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109
+      ];
 
       // DOM references
       const video = document.getElementById("video");
@@ -228,6 +228,17 @@
       let segImageData = null;
       let personReady = false;
 
+      // 468-point Face Mesh warping state (source landmarks + Delaunay triangles)
+      let srcFacePts = null;
+      let faceMeshTriangles = null;
+      let srcFaceDetectBusy = false;
+      let srcFaceReady = false;
+      let smoothedFacePts = null;
+      const meshCanvas = document.createElement("canvas");
+      const meshCtx = meshCanvas.getContext("2d");
+      const meshMaskCanvas = document.createElement("canvas");
+      const meshMaskCtx = meshMaskCanvas.getContext("2d");
+
       // Audio, camera, tracking, and interactive string state
       let audioCtx = null;
       let masterGain = null;
@@ -294,7 +305,7 @@
         );
       }
 
-      // Load processed transparent cyber face mask (./cyber_mask.png)
+      // Load portrait texture for 468-point face mesh warping (./harley_face.jpg)
       function initFaceMask() {
         loadLocalImage(
           DEFAULT_MASK_URL,
@@ -302,6 +313,9 @@
           function (img) {
             maskImage = img;
             maskLoaded = true;
+            if (visionResolver && visionModule) {
+              prepareFaceMeshTexture();
+            }
           },
           function () {
             maskLoaded = false;
@@ -877,76 +891,266 @@
         }
       }
 
-      // Shortest-angle interpolation so head tilt wraps smoothly around +/-PI
-      function lerpAngle(a, b, t) {
-        let diff = b - a;
-        while (diff > Math.PI) diff -= Math.PI * 2;
-        while (diff < -Math.PI) diff += Math.PI * 2;
-        return a + diff * t;
-      }
+      // Pure-JS Bowyer-Watson Delaunay triangulation for 468 face landmarks (runs once at startup)
+      function computeDelaunayTriangles(pts) {
+        const n = pts.length;
+        if (n < 3) return [];
 
-      // Draw transparent face_mask.png aligned & rotated to MediaPipe FaceLandmarker pose
-      // using measured iris anchors and FPS-independent smoothing.
-      function drawFaceMask(faceLm, vt, dt) {
-        if (!maskEnabled || !maskLoaded || !maskImage || !faceLm || faceLm.length < 455) return;
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (let i = 0; i < n; i++) {
+          if (pts[i].x < minX) minX = pts[i].x;
+          if (pts[i].y < minY) minY = pts[i].y;
+          if (pts[i].x > maxX) maxX = pts[i].x;
+          if (pts[i].y > maxY) maxY = pts[i].y;
+        }
+        const dx = maxX - minX;
+        const dy = maxY - minY;
+        const deltaMax = Math.max(dx, dy, 1);
+        const midX = (minX + maxX) * 0.5;
+        const midY = (minY + maxY) * 0.5;
 
-        // Eye center midpoints using outer/inner corners
-        const rOuter = mapLandmarkToCanvas(faceLm[33], vt);
-        const rInner = mapLandmarkToCanvas(faceLm[133], vt);
-        const lInner = mapLandmarkToCanvas(faceLm[362], vt);
-        const lOuter = mapLandmarkToCanvas(faceLm[263], vt);
+        const allPts = pts.slice();
+        const s0 = allPts.length;
+        allPts.push({ x: midX - 20 * deltaMax, y: midY - deltaMax });
+        const s1 = allPts.length;
+        allPts.push({ x: midX, y: midY + 20 * deltaMax });
+        const s2 = allPts.length;
+        allPts.push({ x: midX + 20 * deltaMax, y: midY - deltaMax });
 
-        const eyeA = { x: (rOuter.x + rInner.x) * 0.5, y: (rOuter.y + rInner.y) * 0.5 };
-        const eyeB = { x: (lInner.x + lOuter.x) * 0.5, y: (lInner.y + lOuter.y) * 0.5 };
-        const leftEye = eyeA.x < eyeB.x ? eyeA : eyeB;
-        const rightEye = eyeA.x < eyeB.x ? eyeB : eyeA;
-
-        const forehead = mapLandmarkToCanvas(faceLm[10], vt);
-        const chin = mapLandmarkToCanvas(faceLm[152], vt);
-
-        const targetX = (leftEye.x + rightEye.x) * 0.5;
-        const targetY = (leftEye.y + rightEye.y) * 0.5;
-        const targetAngle = Math.atan2(rightEye.y - leftEye.y, rightEye.x - leftEye.x);
-
-        const eyeDist = Math.hypot(rightEye.x - leftEye.x, rightEye.y - leftEye.y);
-        const faceH = Math.hypot(chin.x - forehead.x, chin.y - forehead.y);
-        const maskAspect = maskImage.naturalHeight / maskImage.naturalWidth;
-
-        // Full-face shadow coverage anchored cleanly to the eye midpoint:
-        const widthByEyes = eyeDist / MASK_EYE_SPACING_RATIO;
-        const widthByHeight = (faceH * 1.42) / maskAspect;
-        const targetWidth = Math.max(widthByEyes, widthByHeight) * MASK_SCALE;
-        const targetHeight = targetWidth * maskAspect;
-
-        if (!smoothMaskPose) {
-          smoothMaskPose = {
-            x: targetX,
-            y: targetY,
-            w: targetWidth,
-            h: targetHeight,
-            angle: targetAngle
-          };
-        } else {
-          // Frame-rate-independent exponential smoothing
-          const alpha = 1 - Math.exp(-16 * dt);
-          smoothMaskPose.x += (targetX - smoothMaskPose.x) * alpha;
-          smoothMaskPose.y += (targetY - smoothMaskPose.y) * alpha;
-          smoothMaskPose.w += (targetWidth - smoothMaskPose.w) * alpha;
-          smoothMaskPose.h += (targetHeight - smoothMaskPose.h) * alpha;
-          smoothMaskPose.angle = lerpAngle(smoothMaskPose.angle, targetAngle, alpha);
+        function circumcircle(i, j, k) {
+          const ax = allPts[i].x, ay = allPts[i].y;
+          const bx = allPts[j].x, by = allPts[j].y;
+          const cx = allPts[k].x, cy = allPts[k].y;
+          const d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+          if (Math.abs(d) < 1e-8) return null;
+          const a2 = ax * ax + ay * ay;
+          const b2 = bx * bx + by * by;
+          const c2 = cx * cx + cy * cy;
+          const ux = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d;
+          const uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d;
+          const r2 = (ux - ax) * (ux - ax) + (uy - ay) * (uy - ay);
+          return { x: ux, y: uy, r2: r2 };
         }
 
-        ctx.save();
-        ctx.translate(smoothMaskPose.x, smoothMaskPose.y);
-        ctx.rotate(smoothMaskPose.angle);
-        ctx.drawImage(
-          maskImage,
-          -smoothMaskPose.w * MASK_ANCHOR_X,
-          -smoothMaskPose.h * MASK_ANCHOR_Y,
-          smoothMaskPose.w,
-          smoothMaskPose.h
-        );
-        ctx.restore();
+        let triangles = [{ a: s0, b: s1, c: s2, cc: circumcircle(s0, s1, s2) }];
+
+        for (let pIdx = 0; pIdx < n; pIdx++) {
+          const px = allPts[pIdx].x;
+          const py = allPts[pIdx].y;
+          const bad = [];
+          const good = [];
+
+          for (let t = 0; t < triangles.length; t++) {
+            const tri = triangles[t];
+            if (!tri.cc) continue;
+            const d2 = (px - tri.cc.x) * (px - tri.cc.x) + (py - tri.cc.y) * (py - tri.cc.y);
+            if (d2 <= tri.cc.r2) {
+              bad.push(tri);
+            } else {
+              good.push(tri);
+            }
+          }
+
+          const edgeCount = new Map();
+          const addEdge = function (u, v) {
+            const key = u < v ? u + "_" + v : v + "_" + u;
+            const entry = edgeCount.get(key);
+            if (entry) {
+              entry.count++;
+            } else {
+              edgeCount.set(key, { u: u, v: v, count: 1 });
+            }
+          };
+
+          for (let t = 0; t < bad.length; t++) {
+            const tri = bad[t];
+            addEdge(tri.a, tri.b);
+            addEdge(tri.b, tri.c);
+            addEdge(tri.c, tri.a);
+          }
+
+          triangles = good;
+          edgeCount.forEach(function (edge) {
+            if (edge.count === 1) {
+              const cc = circumcircle(edge.u, edge.v, pIdx);
+              if (cc) {
+                triangles.push({ a: edge.u, b: edge.v, c: pIdx, cc: cc });
+              }
+            }
+          });
+        }
+
+        const result = [];
+        for (let t = 0; t < triangles.length; t++) {
+          const tri = triangles[t];
+          if (tri.a >= n || tri.b >= n || tri.c >= n) continue;
+          const p0 = pts[tri.a], p1 = pts[tri.b], p2 = pts[tri.c];
+          const area = Math.abs((p1.x - p0.x) * (p2.y - p0.y) - (p2.x - p0.x) * (p1.y - p0.y)) * 0.5;
+          if (area < 0.5) continue;
+          result.push([tri.a, tri.b, tri.c]);
+        }
+        return result;
+      }
+
+      // Detect exact 468 landmarks inside harley_face.jpg once using FaceLandmarker IMAGE mode
+      async function prepareFaceMeshTexture() {
+        if (srcFaceReady || srcFaceDetectBusy || !maskLoaded || !maskImage || !visionModule || !visionResolver) {
+          return;
+        }
+        srcFaceDetectBusy = true;
+        let imgLandmarker = null;
+        try {
+          imgLandmarker = await visionModule.FaceLandmarker.createFromOptions(visionResolver, {
+            baseOptions: {
+              modelAssetPath:
+                "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+              delegate: "CPU"
+            },
+            runningMode: "IMAGE",
+            numFaces: 1
+          });
+          const res = imgLandmarker.detect(maskImage);
+          if (res && res.faceLandmarks && res.faceLandmarks.length > 0) {
+            const lm = res.faceLandmarks[0];
+            const tw = maskImage.naturalWidth;
+            const th = maskImage.naturalHeight;
+            srcFacePts = lm.map(function (p) {
+              return { x: p.x * tw, y: p.y * th };
+            });
+            faceMeshTriangles = computeDelaunayTriangles(srcFacePts);
+            srcFaceReady = true;
+          }
+        } catch (_) {
+          srcFaceReady = false;
+        } finally {
+          if (imgLandmarker && typeof imgLandmarker.close === "function") {
+            imgLandmarker.close();
+          }
+          srcFaceDetectBusy = false;
+        }
+      }
+
+      // Affine-mapped textured triangle with tiny outward expansion to avoid subpixel seams
+      function drawTexturedTriangle(targetCtx, img, sx0, sy0, sx1, sy1, sx2, sy2, dx0, dy0, dx1, dy1, dx2, dy2) {
+        const denom = sx0 * (sy1 - sy2) + sx1 * (sy2 - sy0) + sx2 * (sy0 - sy1);
+        if (Math.abs(denom) < 1e-3) return;
+
+        // Expand dest triangle by 0.6 px from centroid to eliminate hairline grid gaps
+        const cx = (dx0 + dx1 + dx2) / 3;
+        const cy = (dy0 + dy1 + dy2) / 3;
+        const exp = function (x, y) {
+          const vx = x - cx;
+          const vy = y - cy;
+          const d = Math.hypot(vx, vy) || 1;
+          return { x: x + (vx / d) * 0.6, y: y + (vy / d) * 0.6 };
+        };
+        const e0 = exp(dx0, dy0);
+        const e1 = exp(dx1, dy1);
+        const e2 = exp(dx2, dy2);
+
+        const a = (dx0 * (sy1 - sy2) + dx1 * (sy2 - sy0) + dx2 * (sy0 - sy1)) / denom;
+        const b = (dy0 * (sy1 - sy2) + dy1 * (sy2 - sy0) + dy2 * (sy0 - sy1)) / denom;
+        const c = (dx0 * (sx2 - sx1) + dx1 * (sx0 - sx2) + dx2 * (sx1 - sx0)) / denom;
+        const d = (dy0 * (sx2 - sx1) + dy1 * (sx0 - sx2) + dy2 * (sx1 - sx0)) / denom;
+        const e = (dx0 * (sx1 * sy2 - sx2 * sy1) + dx1 * (sx2 * sy0 - sx0 * sy2) + dx2 * (sx0 * sy1 - sx1 * sy0)) / denom;
+        const f = (dy0 * (sx1 * sy2 - sx2 * sy1) + dy1 * (sx2 * sy0 - sx0 * sy2) + dy2 * (sx0 * sy1 - sx1 * sy0)) / denom;
+
+        targetCtx.save();
+        targetCtx.beginPath();
+        targetCtx.moveTo(e0.x, e0.y);
+        targetCtx.lineTo(e1.x, e1.y);
+        targetCtx.lineTo(e2.x, e2.y);
+        targetCtx.closePath();
+        targetCtx.clip();
+        targetCtx.setTransform(a, b, c, d, e, f);
+        targetCtx.drawImage(img, 0, 0);
+        targetCtx.restore();
+      }
+
+      // Render 468-vertex 3D Face Mesh warping harley_face.jpg directly onto live moving landmarks
+      function drawFaceMask(faceLm, vt, dt) {
+        if (!maskEnabled || !maskLoaded || !maskImage || !srcFaceReady || !srcFacePts || !faceMeshTriangles) return;
+        if (!faceLm || faceLm.length < 468) return;
+
+        // Smooth all 468 live face landmarks (FPS-independent exponential smoothing)
+        const alpha = 1 - Math.exp(-26 * dt);
+        if (!smoothedFacePts || smoothedFacePts.length !== faceLm.length) {
+          smoothedFacePts = faceLm.map(function (p) {
+            return mapLandmarkToCanvas(p, vt);
+          });
+        } else {
+          for (let i = 0; i < faceLm.length; i++) {
+            const m = mapLandmarkToCanvas(faceLm[i], vt);
+            smoothedFacePts[i].x += (m.x - smoothedFacePts[i].x) * alpha;
+            smoothedFacePts[i].y += (m.y - smoothedFacePts[i].y) * alpha;
+          }
+        }
+
+        // Compute tight bounding box for the warped face oval to keep offscreen ops fast
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (let i = 0; i < FACE_OVAL_INDICES.length; i++) {
+          const p = smoothedFacePts[FACE_OVAL_INDICES[i]];
+          if (p.x < minX) minX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y > maxY) maxY = p.y;
+        }
+        const pad = 24;
+        const bx = Math.floor(minX - pad);
+        const by = Math.floor(minY - pad);
+        const bw = Math.max(2, Math.ceil(maxX - minX + pad * 2));
+        const bh = Math.max(2, Math.ceil(maxY - minY + pad * 2));
+
+        if (meshCanvas.width !== bw || meshCanvas.height !== bh) {
+          meshCanvas.width = bw;
+          meshCanvas.height = bh;
+          meshMaskCanvas.width = bw;
+          meshMaskCanvas.height = bh;
+        }
+
+        meshCtx.clearRect(0, 0, bw, bh);
+
+        // Draw every Delaunay triangle shifted into local offscreen canvas space
+        for (let t = 0; t < faceMeshTriangles.length; t++) {
+          const tri = faceMeshTriangles[t];
+          const i0 = tri[0], i1 = tri[1], i2 = tri[2];
+          const s0 = srcFacePts[i0], s1 = srcFacePts[i1], s2 = srcFacePts[i2];
+          const d0 = smoothedFacePts[i0], d1 = smoothedFacePts[i1], d2 = smoothedFacePts[i2];
+          drawTexturedTriangle(
+            meshCtx,
+            maskImage,
+            s0.x, s0.y, s1.x, s1.y, s2.x, s2.y,
+            d0.x - bx, d0.y - by,
+            d1.x - bx, d1.y - by,
+            d2.x - bx, d2.y - by
+          );
+        }
+
+        // Softly feather the outer face oval contour so the warped texture melts into skin
+        meshMaskCtx.clearRect(0, 0, bw, bh);
+        meshMaskCtx.save();
+        try {
+          meshMaskCtx.filter = "blur(6px)";
+        } catch (_) {}
+        meshMaskCtx.fillStyle = "#ffffff";
+        meshMaskCtx.beginPath();
+        for (let i = 0; i < FACE_OVAL_INDICES.length; i++) {
+          const p = smoothedFacePts[FACE_OVAL_INDICES[i]];
+          const lx = p.x - bx;
+          const ly = p.y - by;
+          if (i === 0) meshMaskCtx.moveTo(lx, ly);
+          else meshMaskCtx.lineTo(lx, ly);
+        }
+        meshMaskCtx.closePath();
+        meshMaskCtx.fill();
+        meshMaskCtx.restore();
+
+        meshCtx.save();
+        meshCtx.globalCompositeOperation = "destination-in";
+        meshCtx.drawImage(meshMaskCanvas, 0, 0);
+        meshCtx.restore();
+
+        ctx.drawImage(meshCanvas, bx, by, bw, bh);
       }
 
       // 21-point hand skeleton with square joints and pinch ring
@@ -1092,6 +1296,9 @@
         handLandmarker = results[0];
         faceLandmarker = results[1];
         imageSegmenter = results[2];
+
+        // Extract exact 468 source landmarks from harley_face.jpg once ready
+        prepareFaceMeshTexture();
       }
 
       function stopCamera() {
@@ -1106,6 +1313,7 @@
         lastLandmarks = [];
         lastFaceLandmarks = null;
         smoothMaskPose = null;
+        smoothedFacePts = null;
         personReady = false;
         activeDraft = null;
         isPinchingPair = false;
@@ -1322,6 +1530,7 @@
           drawFaceMask(lastFaceLandmarks, vt, dt);
         } else if (!hasFreshFace) {
           smoothMaskPose = null;
+          smoothedFacePts = null;
         }
 
         const hasFreshHands =
