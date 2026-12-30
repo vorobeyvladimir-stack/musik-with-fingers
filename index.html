@@ -572,7 +572,13 @@
             const hairArr = masks[1].getAsFloat32Array();
             const faceArr = masks[3].getAsFloat32Array();
 
-            let hMinX = mw, hMinY = mh, hMaxX = -1, hMaxY = -1;
+            // Use probability-weighted centroid & standard deviation (mu, sigma)
+            // instead of raw min/max pixels — 100% immune to single-pixel flicker outliers!
+            let sumW = 0;
+            let sumX = 0;
+            let sumY = 0;
+            let sumX2 = 0;
+            let sumY2 = 0;
             let headCount = 0;
 
             for (let y = 0; y < mh; y++) {
@@ -582,13 +588,15 @@
                 const personProb = 1.0 - bgArr[i];
                 const headProb = hairArr[i] + faceArr[i];
 
-                // Track exact bounding box of real head (hair + face-skin)
-                if (headProb > 0.45) {
+                // Accumulate robust weighted moments for head (hair + face-skin)
+                if (headProb > 0.55) {
+                  const wt = Math.min(1.0, headProb);
                   headCount++;
-                  if (x < hMinX) hMinX = x;
-                  if (x > hMaxX) hMaxX = x;
-                  if (y < hMinY) hMinY = y;
-                  if (y > hMaxY) hMaxY = y;
+                  sumW += wt;
+                  sumX += x * wt;
+                  sumY += y * wt;
+                  sumX2 += x * x * wt;
+                  sumY2 += y * y * wt;
                 }
 
                 // Keep person, but erase real hair + face-skin when full-head mask is active
@@ -607,15 +615,22 @@
               }
             }
 
-            if (headCount > 45 && hMaxX > hMinX && hMaxY > hMinY) {
-              // Convert normalized head bbox into mirrored canvas coordinates
-              const pTL = mapLandmarkToCanvas({ x: hMaxX / mw, y: hMinY / mh }, vt);
-              const pBR = mapLandmarkToCanvas({ x: hMinX / mw, y: hMaxY / mh }, vt);
+            if (headCount > 80 && sumW > 40) {
+              const meanX = sumX / sumW;
+              const meanY = sumY / sumW;
+              const varX = Math.max(1, sumX2 / sumW - meanX * meanX);
+              const varY = Math.max(1, sumY2 / sumW - meanY * meanY);
+              // For a solid oval, full width/height is ~3.85 * sigma
+              const halfW = Math.sqrt(varX) * 1.925;
+              const halfH = Math.sqrt(varY) * 1.925;
+
+              const pCenter = mapLandmarkToCanvas({ x: meanX / mw, y: meanY / mh }, vt);
+              const pSpan = mapLandmarkToCanvas({ x: (meanX - halfW) / mw, y: (meanY + halfH) / mh }, vt);
               detectedHeadBox = {
-                cx: (pTL.x + pBR.x) * 0.5,
-                cy: (pTL.y + pBR.y) * 0.5,
-                w: Math.abs(pBR.x - pTL.x),
-                h: Math.abs(pBR.y - pTL.y)
+                cx: pCenter.x,
+                cy: pCenter.y,
+                w: Math.abs(pSpan.x - pCenter.x) * 2,
+                h: Math.abs(pSpan.y - pCenter.y) * 2
               };
               lastHeadBoxTime = now;
             }
@@ -992,12 +1007,32 @@
         if (!smoothMaskPose) {
           smoothMaskPose = { x: targetX, y: targetY, w: targetW, h: targetH, angle: targetAngle };
         } else {
-          const alpha = 1 - Math.exp(-15 * dt);
-          smoothMaskPose.x += (targetX - smoothMaskPose.x) * alpha;
-          smoothMaskPose.y += (targetY - smoothMaskPose.y) * alpha;
-          smoothMaskPose.w += (targetW - smoothMaskPose.w) * alpha;
-          smoothMaskPose.h += (targetH - smoothMaskPose.h) * alpha;
-          smoothMaskPose.angle = lerpAngle(smoothMaskPose.angle, targetAngle, alpha);
+          // Adaptive One-Euro-style smoothing: rock-solid when still, responsive on real motion
+          const posDelta = Math.hypot(targetX - smoothMaskPose.x, targetY - smoothMaskPose.y);
+          const posLambda = posDelta > 28 ? 13 : posDelta > 8 ? 6.5 : 3.0;
+          const posAlpha = 1 - Math.exp(-posLambda * dt);
+
+          const sizeDelta = Math.max(Math.abs(targetW - smoothMaskPose.w), Math.abs(targetH - smoothMaskPose.h));
+          const sizeLambda = sizeDelta > 32 ? 9.0 : sizeDelta > 10 ? 4.5 : 2.0;
+          const sizeAlpha = 1 - Math.exp(-sizeLambda * dt);
+
+          let angleDiff = targetAngle - smoothMaskPose.angle;
+          while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+          while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+          const absAngle = Math.abs(angleDiff);
+          const angleAlpha = absAngle < 0.015 ? 0 : 1 - Math.exp(-(absAngle > 0.12 ? 12 : 5.5) * dt);
+
+          if (posDelta > 1.2) {
+            smoothMaskPose.x += (targetX - smoothMaskPose.x) * posAlpha;
+            smoothMaskPose.y += (targetY - smoothMaskPose.y) * posAlpha;
+          }
+          if (sizeDelta > 2.0) {
+            smoothMaskPose.w += (targetW - smoothMaskPose.w) * sizeAlpha;
+            smoothMaskPose.h += (targetH - smoothMaskPose.h) * sizeAlpha;
+          }
+          if (angleAlpha > 0) {
+            smoothMaskPose.angle = lerpAngle(smoothMaskPose.angle, targetAngle, angleAlpha);
+          }
         }
 
         ctx.save();
