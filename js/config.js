@@ -76,6 +76,7 @@ export const PENTATONIC_SEMITONES = [0, 2, 3, 7, 8];
 export const AUDIO_MODES = ["single", "power", "riff"];
 export const AMP_PROFILES = ["clean", "distorted"];
 export const CAB_IR_URL = "./ir/guitar_cab.wav";
+export const IR_FETCH_TIMEOUT_MS = 6000;
 
 // Guitar tunings replace any boolean drop-tuning flag.
 // offsets are semitone offsets indexed by string (low to high), applied

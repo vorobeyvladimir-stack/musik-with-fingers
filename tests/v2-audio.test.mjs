@@ -462,4 +462,28 @@ test("loaded IR routes exclusively through the convolver branch", () => {
   assert.ok(res && res.voices.length === 1);
 });
 
+// A hanging IR request must be aborted by the timeout and fall back cleanly.
+globalThis.fetch = (url, opts) => new Promise((resolve, reject) => {
+  const signal = opts && opts.signal;
+  if (signal && signal.aborted) { reject(new Error("aborted")); return; }
+  if (signal) signal.addEventListener("abort", () => reject(new Error("aborted")));
+});
+state.irStatus = "loaded";
+const realSetTimeout = globalThis.setTimeout;
+globalThis.setTimeout = function (fn, ms, ...args) {
+  if (ms === config.IR_FETCH_TIMEOUT_MS) { fn(...args); return 0; }
+  return realSetTimeout(fn, ms, ...args);
+};
+const audioTimeout = await import("../js/audio.js?ir-timeout=1");
+audioTimeout.ensureAudio();
+globalThis.setTimeout = realSetTimeout;
+await new Promise((r) => realSetTimeout(r, 0));
+test("hanging IR fetch is aborted after timeout and falls back to fallback-eq", () => {
+  assert.equal(state.irStatus, "fallback-eq");
+  const diag = audioTimeout.getAudioDiagnostics();
+  assert.equal(diag.cabWet, 0);
+  assert.equal(diag.cabEqGain, 1);
+  assert.ok(audioTimeout.triggerStringPluck(payload({ stringIndex: 0, freq: 220 })));
+});
+
 console.log("\n" + passed + " tests passed");

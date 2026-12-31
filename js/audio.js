@@ -1,4 +1,4 @@
-import { AUDIO_MODES, CAB_IR_URL, RIFF_PRESETS } from "./config.js";
+import { AUDIO_MODES, CAB_IR_URL, IR_FETCH_TIMEOUT_MS, RIFF_PRESETS } from "./config.js";
 import { state } from "./state.js";
 import {
   ARTICULATIONS,
@@ -102,12 +102,32 @@ function tryLoadIR() {
     applyCabRouting();
     return;
   }
-  fetch(CAB_IR_URL)
+  // Mobile networks can leave a request hanging; abort it after a short
+  // timeout so the fallback cab-EQ path is confirmed instead of pending.
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  let irTimer = null;
+  const clearIrTimer = function () {
+    if (irTimer != null) {
+      clearTimeout(irTimer);
+      irTimer = null;
+    }
+  };
+  if (controller) {
+    irTimer = setTimeout(function () {
+      irTimer = null;
+      try {
+        controller.abort();
+      } catch (_) {}
+    }, IR_FETCH_TIMEOUT_MS);
+  }
+  const fetchOpts = controller ? { signal: controller.signal } : undefined;
+  fetch(CAB_IR_URL, fetchOpts)
     .then(function (res) {
       if (!res.ok) throw new Error("IR HTTP " + res.status);
       return res.arrayBuffer();
     })
     .then(function (buf) {
+      clearIrTimer();
       return audioCtx.decodeAudioData(buf);
     })
     .then(function (decoded) {
@@ -117,10 +137,11 @@ function tryLoadIR() {
       applyCabRouting();
     })
     .catch(function () {
-      // Missing/unavailable IR: stay on the explicit EQ cab-sim fallback.
+      // Missing/unavailable/timed-out IR: stay on explicit EQ cab-sim fallback.
       state.irStatus = "fallback-eq";
       applyCabRouting();
-    });
+    })
+    .finally(clearIrTimer);
 }
 
 function buildAudioChain() {
