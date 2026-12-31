@@ -13,6 +13,14 @@ import { mapLandmarkToCanvas } from "./utils.js";
 import { ensureAudio } from "./audio.js";
 import { resetMaskFilters } from "./masks.js";
 
+// Versioned, same-origin MediaPipe runtime and models (vendored from
+// @mediapipe/tasks-vision@0.10.14 and mediapipe-models v1).
+const MEDIAPIPE_BUNDLE_URL = new URL("../vendor/mediapipe/vision_bundle.mjs", import.meta.url).href;
+const MEDIAPIPE_WASM_URL = new URL("../vendor/mediapipe/wasm", import.meta.url).href;
+const HAND_MODEL_URL = new URL("../models/hand_landmarker.task", import.meta.url).href;
+const FACE_MODEL_URL = new URL("../models/face_landmarker.task", import.meta.url).href;
+const SEGMENTER_MODEL_URL = new URL("../models/selfie_multiclass_256x256.tflite", import.meta.url).href;
+
 let visionModule = null;
 let visionResolver = null;
 let handLandmarker = null;
@@ -207,14 +215,10 @@ function updatePersonCutout(segResult, vt, now, handsOccluding) {
 // MediaPipe HandLandmarker + FaceLandmarker lifecycle (same @mediapipe/tasks-vision package)
 async function createLandmarkers() {
   if (!visionModule) {
-    visionModule = await import(
-      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs"
-    );
+    visionModule = await import(MEDIAPIPE_BUNDLE_URL);
   }
   if (!visionResolver) {
-    visionResolver = await visionModule.FilesetResolver.forVisionTasks(
-      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
-    );
+    visionResolver = await visionModule.FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_URL);
   }
   if (handLandmarker && typeof handLandmarker.close === "function") {
     handLandmarker.close();
@@ -232,8 +236,7 @@ async function createLandmarkers() {
   const createWithDelegate = async function (delegate) {
     const handPromise = visionModule.HandLandmarker.createFromOptions(visionResolver, {
       baseOptions: {
-        modelAssetPath:
-          "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+        modelAssetPath: HAND_MODEL_URL,
         delegate: delegate
       },
       runningMode: "VIDEO",
@@ -241,8 +244,7 @@ async function createLandmarkers() {
     });
     const facePromise = visionModule.FaceLandmarker.createFromOptions(visionResolver, {
       baseOptions: {
-        modelAssetPath:
-          "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+        modelAssetPath: FACE_MODEL_URL,
         delegate: delegate
       },
       runningMode: "VIDEO",
@@ -251,8 +253,7 @@ async function createLandmarkers() {
     const segPromise = visionModule.ImageSegmenter
       ? visionModule.ImageSegmenter.createFromOptions(visionResolver, {
           baseOptions: {
-            modelAssetPath:
-              "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite",
+            modelAssetPath: SEGMENTER_MODEL_URL,
             delegate: delegate
           },
           runningMode: "VIDEO",

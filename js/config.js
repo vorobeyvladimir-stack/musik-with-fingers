@@ -1,33 +1,25 @@
 // Static asset paths and gameplay/tracking constants shared by all modules.
 
-// Настройка пути к фоновому изображению по умолчанию (F:\Dev\mus\bg.jpg).
-// При запуске через локальный HTTP-сервер из папки F:\Dev\mus\ используется "./bg.jpg".
-// Прямой file:///F:/Dev/mus/bg.jpg браузеры часто блокируют на http://localhost / http://127.0.0.1,
-// поэтому абсолютный file://-fallback применяется только при открытии файла напрямую (protocol === "file:").
+// Relative paths keep the app portable across local servers and subpath hosting.
 export const DEFAULT_BG_URL = "./bg.jpg";
-export const DEFAULT_BG_FILE_FALLBACK = "file:///F:/Dev/mus/bg.jpg";
 
 // Available full-head replacement masks (cached after load)
 export const MASK_PRESETS = {
   harley: {
     label: "Harley",
-    url: "./harley_head.png",
-    fallback: "file:///F:/Dev/mus/harley_head.png"
+    url: "./harley_head.png"
   },
   blonde: {
     label: "Blonde",
-    url: "./blonde_head.png",
-    fallback: "file:///F:/Dev/mus/blonde_head.png"
+    url: "./blonde_head.png"
   },
   dark: {
     label: "Dark Smile",
-    url: "./face_mask.png",
-    fallback: "file:///F:/Dev/mus/face_mask.png"
+    url: "./face_mask.png"
   },
   cyber: {
     label: "Cyber",
-    url: "./cyber_mask.png",
-    fallback: "file:///F:/Dev/mus/cyber_mask.png"
+    url: "./cyber_mask.png"
   }
 };
 

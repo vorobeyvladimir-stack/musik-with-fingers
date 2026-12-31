@@ -6,6 +6,7 @@ import {
   cameraBtn,
   clearBtn,
   ctx,
+  initDom,
   maskSelect,
   resizeCanvas,
   setStatus,
@@ -79,47 +80,59 @@ function renderLoop(now) {
   drawParticles();
 }
 
-// Controls
-cameraBtn.addEventListener("click", function () {
-  if (state.cameraActive) {
-    stopCamera();
-  } else {
-    startCamera();
-  }
-});
+function bootstrap() {
+  initDom();
 
-maskSelect.addEventListener("change", function () {
-  setActiveMask(maskSelect.value);
-});
+  // Controls
+  cameraBtn.addEventListener("click", function () {
+    if (state.cameraActive) {
+      stopCamera();
+    } else {
+      startCamera();
+    }
+  });
 
-virtualBgBtn.addEventListener("click", function () {
-  state.virtualBgEnabled = !state.virtualBgEnabled;
-  virtualBgBtn.textContent = state.virtualBgEnabled ? "BG: Virtual" : "BG: Real";
-  if (!state.virtualBgEnabled) {
-    state.personReady = false;
-  }
-  setStatus(
-    state.virtualBgEnabled
-      ? "Virtual background ON (real room hidden)"
-      : "Real camera background ON"
-  );
-});
+  maskSelect.addEventListener("change", function () {
+    setActiveMask(maskSelect.value);
+  });
 
-bgBtn.addEventListener("click", function () {
-  bgFileInput.click();
-});
+  virtualBgBtn.addEventListener("click", function () {
+    state.virtualBgEnabled = !state.virtualBgEnabled;
+    virtualBgBtn.textContent = state.virtualBgEnabled ? "BG: Virtual" : "BG: Real";
+    if (!state.virtualBgEnabled) {
+      state.personReady = false;
+    }
+    setStatus(
+      state.virtualBgEnabled
+        ? "Virtual background ON (real room hidden)"
+        : "Real camera background ON"
+    );
+  });
 
-bgFileInput.addEventListener("change", function () {
-  const file = bgFileInput.files && bgFileInput.files[0];
-  if (file) setCustomBackgroundFile(file);
-});
+  bgBtn.addEventListener("click", function () {
+    bgFileInput.click();
+  });
 
-clearBtn.addEventListener("click", clearInteraction);
+  bgFileInput.addEventListener("change", function () {
+    const file = bgFileInput.files && bgFileInput.files[0];
+    if (!file) return;
+    setCustomBackgroundFile(file);
+    bgFileInput.value = "";
+  });
 
-window.addEventListener("resize", resizeCanvas);
-resizeCanvas();
-initDefaultBackground();
-initFaceMask();
-initDefaultStrings();
-bindPointerControls();
-requestAnimationFrame(renderLoop);
+  clearBtn.addEventListener("click", clearInteraction);
+
+  window.addEventListener("resize", resizeCanvas);
+  resizeCanvas();
+  initDefaultBackground();
+  initFaceMask();
+  initDefaultStrings();
+  bindPointerControls();
+  requestAnimationFrame(renderLoop);
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", bootstrap, { once: true });
+} else {
+  bootstrap();
+}

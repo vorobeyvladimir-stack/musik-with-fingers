@@ -88,7 +88,6 @@ export function setActiveMask(maskId) {
   state.maskLoaded = false;
   loadLocalImage(
     preset.url,
-    preset.fallback,
     function (img) {
       state.maskCache.set(maskId, img);
       if (state.currentMaskId === maskId) {
@@ -110,7 +109,7 @@ export function initFaceMask() {
   Object.keys(MASK_PRESETS).forEach(function (id) {
     if (id === state.currentMaskId || state.maskCache.has(id)) return;
     const p = MASK_PRESETS[id];
-    loadLocalImage(p.url, p.fallback, function (img) {
+    loadLocalImage(p.url, function (img) {
       state.maskCache.set(id, img);
     });
   });

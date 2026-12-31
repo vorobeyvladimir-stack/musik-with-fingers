@@ -1,28 +1,16 @@
 import { video } from "./dom.js";
 import { state } from "./state.js";
 
-// Helper to load an image with optional file:/// fallback when opened directly
-export function loadLocalImage(relUrl, fileFallbackUrl, onSuccess, onFail) {
-  const candidates = [relUrl];
-  if (window.location.protocol === "file:" && fileFallbackUrl) {
-    candidates.push(fileFallbackUrl);
-  }
-  let attempt = 0;
-  function tryLoadNext() {
-    if (attempt >= candidates.length) {
-      if (onFail) onFail();
-      return;
-    }
-    const img = new Image();
-    img.onload = function () {
-      onSuccess(img);
-    };
-    img.onerror = function () {
-      tryLoadNext();
-    };
-    img.src = candidates[attempt++];
-  }
-  tryLoadNext();
+// Load a local image from a relative URL
+export function loadLocalImage(relUrl, onSuccess, onFail) {
+  const img = new Image();
+  img.onload = function () {
+    onSuccess(img);
+  };
+  img.onerror = function () {
+    if (onFail) onFail();
+  };
+  img.src = relUrl;
 }
 
 // Compute cover-fit geometry for live mirrored camera video on canvas

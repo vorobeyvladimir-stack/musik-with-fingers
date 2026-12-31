@@ -1,4 +1,4 @@
-import { DEFAULT_BG_FILE_FALLBACK, DEFAULT_BG_URL } from "./config.js";
+import { DEFAULT_BG_URL } from "./config.js";
 import { ctx, personCanvas, setStatus, video } from "./dom.js";
 import { state } from "./state.js";
 import { loadLocalImage } from "./utils.js";
@@ -15,11 +15,10 @@ for (let i = 0; i < 42; i++) {
   });
 }
 
-// Load default background photo (./bg.jpg -> optional file:/// fallback)
+// Load default background photo
 export function initDefaultBackground() {
   loadLocalImage(
     DEFAULT_BG_URL,
-    DEFAULT_BG_FILE_FALLBACK,
     function (img) {
       state.defaultBgImage = img;
       state.defaultBgLoaded = true;

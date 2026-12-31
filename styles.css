@@ -1,3 +1,11 @@
+@font-face {
+  font-family: "Inter";
+  src: url("./assets/fonts/inter-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* Fullscreen layout with no scrolling or unwanted iOS bounce */
 html, body {
   margin: 0;
@@ -5,12 +13,16 @@ html, body {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  font-family: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   background: #070b14;
   color: #f8fafc;
   -webkit-user-select: none;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
+}
+
+.hidden {
+  display: none !important;
 }
 
 /* Hidden camera feed strictly for MediaPipe HandLandmarker.
@@ -40,8 +52,150 @@ html, body {
   background: transparent;
 }
 
+/* Top status pill */
+.status-wrap {
+  position: fixed;
+  top: calc(1rem + env(safe-area-inset-top, 0px));
+  left: calc(0.75rem + env(safe-area-inset-left, 0px));
+  right: calc(0.75rem + env(safe-area-inset-right, 0px));
+  z-index: 40;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.status-pill {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 9999px;
+  border: 1px solid rgba(186, 230, 253, 0.2);
+  background: rgba(2, 6, 23, 0.75);
+  padding: 0.5rem 1rem;
+  color: #f0f9ff;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.4;
+  text-align: center;
+  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.3), 0 4px 6px -4px rgba(0, 0, 0, 0.3);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+/* Bottom control bar */
+.controls {
+  position: fixed;
+  bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px));
+  left: calc(0.75rem + env(safe-area-inset-left, 0px));
+  right: calc(0.75rem + env(safe-area-inset-right, 0px));
+  z-index: 50;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  pointer-events: auto;
+}
+
 .tap-btn, .tap-select {
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  -webkit-appearance: none;
+  appearance: none;
+  min-width: 44px;
+  min-height: 44px;
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.4;
+  border-radius: 1rem;
+  padding: 0.75rem 0.875rem;
+  transition: background-color 150ms ease, transform 150ms ease, border-color 150ms ease;
+}
+
+.tap-btn:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.tap-btn:active, .tap-select:active {
+  transform: scale(0.95);
+}
+
+.tap-btn:focus-visible, .tap-select:focus-visible {
+  outline: 2px solid #7dd3fc;
+  outline-offset: 2px;
+}
+
+.btn-primary {
+  border: none;
+  background: #38bdf8;
+  color: #020617;
+  padding-left: 1rem;
+  padding-right: 1rem;
+  box-shadow: 0 10px 15px -3px rgba(14, 165, 233, 0.25), 0 4px 6px -4px rgba(14, 165, 233, 0.25);
+}
+
+.mask-select {
+  border: 1px solid rgba(103, 232, 249, 0.6);
+  background-color: rgba(6, 182, 212, 0.25);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath fill='%23ecfeff' d='M0 0h10L5 6z'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.75rem center;
+  background-size: 10px 6px;
+  color: #ecfeff;
+  padding-left: 0.75rem;
+  padding-right: 2rem;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.mask-select option {
+  background: #0f172a;
+  color: #ffffff;
+}
+
+.btn-fuchsia {
+  border: 1px solid rgba(240, 171, 252, 0.6);
+  background: rgba(217, 70, 239, 0.25);
+  color: #fae8ff;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.btn-dark {
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(15, 23, 42, 0.85);
+  color: #ffffff;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+@media (hover: hover) {
+  .btn-primary:hover {
+    background: #7dd3fc;
+  }
+
+  .mask-select:hover {
+    background-color: rgba(6, 182, 212, 0.35);
+  }
+
+  .btn-fuchsia:hover {
+    background: rgba(217, 70, 239, 0.35);
+  }
+
+  .btn-dark:hover {
+    background: rgba(30, 41, 59, 0.95);
+  }
+}
+
+@media (min-width: 640px) {
+  .status-pill,
+  .tap-btn,
+  .tap-select {
+    font-size: 0.875rem;
+  }
 }
