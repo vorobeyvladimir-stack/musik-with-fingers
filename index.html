@@ -21,27 +21,61 @@
     <div id="statusPill" class="status-pill hidden" role="status" aria-live="polite"></div>
   </div>
 
-  <!-- Bottom control bar -->
-  <div id="controls" class="controls">
-    <button id="cameraBtn" type="button" class="tap-btn btn btn-primary">
-      Enable Camera
-    </button>
-    <select id="maskSelect" aria-label="Mask" class="tap-select mask-select">
-      <option value="harley" selected>Mask: Harley</option>
-      <option value="blonde">Mask: Blonde</option>
-      <option value="dark">Mask: Dark Smile</option>
-      <option value="cyber">Mask: Cyber</option>
-      <option value="off">Mask: OFF</option>
-    </select>
-    <button id="virtualBgBtn" type="button" class="tap-btn btn btn-fuchsia">
-      BG: Virtual
-    </button>
-    <button id="bgBtn" type="button" class="tap-btn btn btn-dark">
-      BG Photo
-    </button>
-    <button id="clearBtn" type="button" class="tap-btn btn btn-dark">
-      Clear
-    </button>
+  <!-- Bottom dock: music/audio controls above app controls.
+       pointer-events is none on wrappers so canvas swipes pass through gaps. -->
+  <div class="dock">
+    <div id="musicBar" class="music-bar" role="group" aria-label="Sound controls">
+      <select id="audioModeSelect" class="tap-select music-select" aria-label="Audio mode">
+        <option value="single" selected>Single</option>
+        <option value="power">Power</option>
+        <option value="riff">Riff</option>
+      </select>
+      <select id="tuningSelect" class="tap-select music-select" aria-label="Tuning">
+        <option value="standard" selected>Standard</option>
+        <option value="drop-d">Drop D</option>
+        <option value="drop-c">Drop C</option>
+        <option value="d-standard">D Standard</option>
+        <option value="custom">Custom (state offsets)</option>
+      </select>
+      <select id="riffSelect" class="tap-select music-select" aria-label="Riff preset"></select>
+      <select id="ampSelect" class="tap-select music-select" aria-label="Amp profile">
+        <option value="clean" selected>Clean</option>
+        <option value="distorted">Distorted</option>
+      </select>
+      <select id="seqSelect" class="tap-select music-select" aria-label="Step mode">
+        <option value="global" selected>Step: Global</option>
+        <option value="per-string">Step: Per-string</option>
+      </select>
+      <label class="palm-wrap">
+        <span>Mute</span>
+        <input id="palmMuteSlider" class="palm-slider" type="range" min="0" max="100" step="1" value="0" aria-label="Palm mute amount" />
+      </label>
+      <button id="resetStepBtn" type="button" class="tap-btn btn btn-dark reset-step-btn">
+        Reset Step
+      </button>
+    </div>
+
+    <div id="controls" class="controls">
+      <button id="cameraBtn" type="button" class="tap-btn btn btn-primary">
+        Enable Camera
+      </button>
+      <select id="maskSelect" aria-label="Mask" class="tap-select mask-select">
+        <option value="harley" selected>Mask: Harley</option>
+        <option value="blonde">Mask: Blonde</option>
+        <option value="dark">Mask: Dark Smile</option>
+        <option value="cyber">Mask: Cyber</option>
+        <option value="off">Mask: OFF</option>
+      </select>
+      <button id="virtualBgBtn" type="button" class="tap-btn btn btn-fuchsia">
+        BG: Virtual
+      </button>
+      <button id="bgBtn" type="button" class="tap-btn btn btn-dark">
+        BG Photo
+      </button>
+      <button id="clearBtn" type="button" class="tap-btn btn btn-dark">
+        Clear
+      </button>
+    </div>
   </div>
 
   <!-- Optional dev diagnostics overlay (hidden by default; toggle with D or ?diag=1) -->

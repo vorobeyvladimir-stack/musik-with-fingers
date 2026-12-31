@@ -1,6 +1,7 @@
 // Optional dev diagnostics overlay (off by default).
 // All timing/p95 bookkeeping is skipped when disabled so the hot render loop
 // only pays for a single boolean check.
+import { getAudioDiagnostics } from "./audio.js";
 
 export const diagnostics = {
   enabled: false,
@@ -171,7 +172,13 @@ export function tickDiagnostics(now, video, state) {
       ) : "n/a"),
     "seg labels: " + (info && info.segLabels && info.segLabels.length
       ? info.segLabels.join(", ")
-      : "n/a")
+      : "n/a"),
+    (function () {
+      const a = getAudioDiagnostics();
+      return "audio: " + a.mode + " | amp " + a.ampProfile + " | tuning " + a.tuning +
+        " | riff " + a.riff + " | step " + a.globalStep + " (" + a.sequenceMode + ")" +
+        " | voices " + a.voices + " | ir " + a.irStatus + " | ctx " + a.contextState;
+    })()
   ];
   el.textContent = lines.join("\n");
 }

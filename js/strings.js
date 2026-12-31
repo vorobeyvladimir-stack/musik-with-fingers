@@ -1,8 +1,28 @@
-import { buildScale, PITCH_COLORS, PLUCK_COOLDOWN_MS } from "./config.js";
+import {
+  buildScale,
+  getTuning,
+  getTuningStringOffset,
+  PITCH_COLORS,
+  PLUCK_COOLDOWN_MS,
+  shiftScaleNote
+} from "./config.js";
 import { canvas, ctx } from "./dom.js";
 import { state } from "./state.js";
 import { segmentsIntersect } from "./utils.js";
-import { ensureAudio, playKarplusStrong } from "./audio.js";
+import { ensureAudio, resetAudioVoiceState, triggerStringPluck } from "./audio.js";
+
+// Resolve the note of a string for the current key + tuning. state.currentScale
+// already includes the tuning's base offset (offsets[0]); per-string offsets are
+// applied relative to that base so dynamic string counts work for any tuning.
+export function getStringNote(scaleIdx, stringIndex) {
+  const idx = Math.max(0, Math.min(state.currentScale.length - 1, Math.round(Number(scaleIdx) || 0)));
+  const note = state.currentScale[idx];
+  const tuning = getTuning(state.activeTuningId, state.customTuningOffsets);
+  const base = tuning.offsets[0] || 0;
+  const off = getTuningStringOffset(state.activeTuningId, stringIndex, state.customTuningOffsets);
+  const shift = off - base;
+  return shift ? shiftScaleNote(note, shift) : note;
+}
 
 // Initialize 3 default strings across the Dnipro view
 export function initDefaultStrings() {
@@ -24,7 +44,7 @@ export function initDefaultStrings() {
       x2: x2,
       y2: y,
       scaleIdx: idx,
-      note: state.currentScale[idx],
+      note: getStringNote(idx, i),
       amp: 0,
       phase: 0,
       lastPluck: 0
@@ -32,13 +52,14 @@ export function initDefaultStrings() {
   }
 }
 
-// Retune existing strings when the user changes tonality/key
+// Retune existing strings when the key or tuning changes. Preserves the active
+// riff, tuning, sequence mode and amp profile.
 export function retuneStringsToCurrentKey() {
-  state.currentScale = buildScale(state.currentKey);
+  state.currentScale = buildScale(state.currentKey, state.activeTuningId, state.customTuningOffsets);
   for (let i = 0; i < state.strings.length; i++) {
     const idx = Math.max(0, Math.min(state.currentScale.length - 1, state.strings[i].scaleIdx || 0));
     state.strings[i].scaleIdx = idx;
-    state.strings[i].note = state.currentScale[idx];
+    state.strings[i].note = getStringNote(idx, i);
     state.strings[i].lastPluck = 0;
   }
 }
@@ -85,14 +106,24 @@ function ensureStringBounds(s) {
   }
 }
 
+const MIN_SWIPE_DIST = 1.5;
+
 export function checkPluck(prev, curr, now) {
   if (!prev || now - prev.t > 160) return;
+  const swipeDx = curr.x - prev.x;
+  const swipeDy = curr.y - prev.y;
+  const travel = Math.hypot(swipeDx, swipeDy);
+  // Ignore micro-intersections from fingertip jitter so the riff sequencer is
+  // not advanced by sub-pixel motion.
+  if (travel < MIN_SWIPE_DIST) return;
+
   // Swipe AABB is computed once; each string gets an AABB reject before the
   // exact segment intersection test.
   const swipeMinX = Math.min(prev.x, curr.x);
   const swipeMaxX = Math.max(prev.x, curr.x);
   const swipeMinY = Math.min(prev.y, curr.y);
   const swipeMaxY = Math.max(prev.y, curr.y);
+  let played = false;
   for (let i = 0; i < state.strings.length; i++) {
     const s = state.strings[i];
     if (now - s.lastPluck < PLUCK_COOLDOWN_MS) continue;
@@ -109,15 +140,27 @@ export function checkPluck(prev, curr, now) {
     const b = { x: s.x2, y: s.y2 };
     if (segmentsIntersect(prev, curr, a, b)) {
       const dtSec = Math.max(0.016, (now - prev.t) / 1000);
-      const speed = Math.hypot(curr.x - prev.x, curr.y - prev.y) / dtSec;
+      const speed = travel / dtSec;
       const velocity = Math.min(1, Math.max(0.25, speed / 1300));
       s.amp = 10 + velocity * 22;
       s.phase = 0;
       s.lastPluck = now;
-      playKarplusStrong(s.note.freq, velocity);
+      triggerStringPluck({
+        stringIndex: i,
+        scaleIdx: s.scaleIdx,
+        freq: s.note.freq,
+        pitchKey: s.note.pitchKey,
+        velocity: velocity,
+        speed: speed,
+        direction: { dx: swipeDx, dy: swipeDy },
+        palmMuteHint: 0,
+        now: now
+      });
       spawnSparks(curr.x, curr.y, 10 + Math.round(velocity * 10), s.note.color.hex);
+      played = true;
     }
   }
+  return played;
 }
 
 // Pointer/touch swipe interaction
@@ -350,4 +393,8 @@ export function clearInteraction() {
   state.particles.length = 0;
   state.activeDraft = null;
   state.isPinchingPair = false;
+  state.prevPointer = null;
+  // Reset per-string voice state (lastNote, activeNodes, per-string steps) and
+  // the global riff step so the next pluck starts cleanly from step 0.
+  resetAudioVoiceState();
 }

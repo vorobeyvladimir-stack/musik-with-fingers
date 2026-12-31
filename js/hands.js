@@ -2,8 +2,8 @@ import { FINGERTIPS, HAND_CONNECTIONS, PINCH_ON, PINCH_OFF } from "./config.js";
 import { ctx } from "./dom.js";
 import { state } from "./state.js";
 import { dist2D, mapLandmarkToCanvas } from "./utils.js";
-import { playKarplusStrong } from "./audio.js";
-import { checkPluck, getScaleIndexFromLength, spawnSparks } from "./strings.js";
+import { triggerStringPluck } from "./audio.js";
+import { checkPluck, getScaleIndexFromLength, getStringNote, spawnSparks } from "./strings.js";
 
 let handKeySeq = 0;
 
@@ -96,6 +96,7 @@ function matchHandTracks(hands, vt) {
     const cy = sy / Math.max(1, lm.length);
     const label = labels[i] || "";
 
+    const maxMatchDist = Math.max(120, Math.min(360, Math.min(state.viewWidth, state.viewHeight) * 0.35));
     let best = -1;
     let bestDist = Infinity;
     for (let pass = 0; pass < 2 && best < 0; pass++) {
@@ -104,6 +105,7 @@ function matchHandTracks(hands, vt) {
         const track = prev[p];
         if (pass === 0 && label && track.label && track.label !== label) continue;
         const d = Math.hypot(track.x - cx, track.y - cy);
+        if (d > maxMatchDist) continue;
         if (d < bestDist) {
           bestDist = d;
           best = p;
@@ -161,7 +163,8 @@ export function updateHandInteraction(hands, vt, now) {
         );
         if (len > 45) {
           const idx = getScaleIndexFromLength(len);
-          const note = state.currentScale[idx];
+          const stringIndex = state.strings.length;
+          const note = getStringNote(idx, stringIndex);
           state.strings.push({
             x1: state.activeDraft.x1,
             y1: state.activeDraft.y1,
@@ -173,7 +176,17 @@ export function updateHandInteraction(hands, vt, now) {
             phase: 0,
             lastPluck: now
           });
-          playKarplusStrong(note.freq, 0.65);
+          triggerStringPluck({
+            stringIndex: stringIndex,
+            scaleIdx: idx,
+            freq: note.freq,
+            pitchKey: note.pitchKey,
+            velocity: 0.65,
+            speed: 0,
+            direction: null,
+            palmMuteHint: 0,
+            now: now
+          });
           spawnSparks(
             (state.activeDraft.x1 + state.activeDraft.x2) * 0.5,
             (state.activeDraft.y1 + state.activeDraft.y2) * 0.5,

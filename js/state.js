@@ -1,4 +1,4 @@
-import { buildScale } from "./config.js";
+import { buildScale, RIFF_PRESETS, TUNINGS } from "./config.js";
 
 // Single shared mutable state for the canvas app.
 // Kept in one place so frame-loop systems (vision, masks, strings, backgrounds)
@@ -10,7 +10,20 @@ export const state = {
 
   // Music
   currentKey: "C",
-  currentScale: buildScale("C"),
+  currentScale: buildScale("C", "standard"),
+
+  // Audio engine v2 (single / power / riff)
+  audioMode: "single",
+  activeTuningId: "standard",
+  customTuningOffsets: TUNINGS.custom.offsets.slice(),
+  activeRiffId: RIFF_PRESETS[0].id,
+  sequenceMode: "global",
+  globalRiffStep: 0,
+  perStringSteps: new Map(),
+  palmMuteAmount: 0,
+  ampProfile: "clean",
+  voiceRegistry: new Map(),
+  irStatus: "fallback-eq",
 
   // Background
   customBgImage: null,

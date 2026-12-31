@@ -1,6 +1,8 @@
-import { FACE_HOLD_MS, LANDMARK_HOLD_MS, OCCLUDED_HOLD_MS } from "./config.js";
+import { FACE_HOLD_MS, LANDMARK_HOLD_MS, OCCLUDED_HOLD_MS, RIFF_PRESETS } from "./config.js";
 import { state } from "./state.js";
 import {
+  ampSelect,
+  audioModeSelect,
   bgBtn,
   bgFileInput,
   cameraBtn,
@@ -9,8 +11,13 @@ import {
   devOverlay,
   initDom,
   maskSelect,
+  palmMuteSlider,
+  resetStepBtn,
   resizeCanvas,
+  riffSelect,
+  seqSelect,
   setStatus,
+  tuningSelect,
   video,
   virtualBgBtn
 } from "./dom.js";
@@ -31,11 +38,12 @@ import {
   clearInteraction,
   drawParticles,
   drawStrings,
-  initDefaultStrings
+  initDefaultStrings,
+  retuneStringsToCurrentKey
 } from "./strings.js";
 import { updateHandInteraction } from "./hands.js";
 import { installCameraLifecycle, startCamera, stopCamera, updateVision } from "./vision.js";
-import { installAudioUnlock } from "./audio.js";
+import { installAudioUnlock, resetSequenceSteps, updateAudioChain } from "./audio.js";
 import { setDiagEnabled, setOverlayElement, tickDiagnostics, toggleDiagnostics } from "./diagnostics.js";
 
 let lastFrameTime = performance.now();
@@ -128,6 +136,51 @@ function bootstrap() {
   });
 
   clearBtn.addEventListener("click", clearInteraction);
+
+  // Audio v2 controls: mode, tuning, riff, amp profile, sequencer mode, mute.
+  for (let i = 0; i < RIFF_PRESETS.length; i++) {
+    const opt = document.createElement("option");
+    opt.value = RIFF_PRESETS[i].id;
+    opt.textContent = "Riff: " + RIFF_PRESETS[i].name;
+    riffSelect.appendChild(opt);
+  }
+  audioModeSelect.value = state.audioMode;
+  tuningSelect.value = state.activeTuningId;
+  riffSelect.value = state.activeRiffId;
+  ampSelect.value = state.ampProfile;
+  seqSelect.value = state.sequenceMode;
+  palmMuteSlider.value = String(Math.round(state.palmMuteAmount * 100));
+
+  audioModeSelect.addEventListener("change", function () {
+    state.audioMode = audioModeSelect.value;
+    setStatus("Audio: " + audioModeSelect.value);
+  });
+  tuningSelect.addEventListener("change", function () {
+    state.activeTuningId = tuningSelect.value;
+    retuneStringsToCurrentKey();
+    setStatus(
+      state.activeTuningId === "custom"
+        ? "Custom tuning: edit state.customTuningOffsets or config.TUNINGS.custom"
+        : "Tuning: " + tuningSelect.options[tuningSelect.selectedIndex].text
+    );
+  });
+  riffSelect.addEventListener("change", function () {
+    state.activeRiffId = riffSelect.value;
+  });
+  ampSelect.addEventListener("change", function () {
+    state.ampProfile = ampSelect.value;
+    updateAudioChain();
+  });
+  seqSelect.addEventListener("change", function () {
+    state.sequenceMode = seqSelect.value;
+  });
+  palmMuteSlider.addEventListener("input", function () {
+    state.palmMuteAmount = Math.max(0, Math.min(1, Number(palmMuteSlider.value) / 100));
+  });
+  resetStepBtn.addEventListener("click", function () {
+    resetSequenceSteps();
+    setStatus("Sequence step reset");
+  });
 
   window.addEventListener("resize", resizeCanvas);
   resizeCanvas();

@@ -13,6 +13,13 @@ export let virtualBgBtn;
 export let bgBtn;
 export let clearBtn;
 export let devOverlay;
+export let audioModeSelect;
+export let tuningSelect;
+export let riffSelect;
+export let ampSelect;
+export let seqSelect;
+export let palmMuteSlider;
+export let resetStepBtn;
 
 // Offscreen canvases for fast selfie background removal
 export let segCanvas;
@@ -29,7 +36,14 @@ const REQUIRED_IDS = [
   "maskSelect",
   "virtualBgBtn",
   "bgBtn",
-  "clearBtn"
+  "clearBtn",
+  "audioModeSelect",
+  "tuningSelect",
+  "riffSelect",
+  "ampSelect",
+  "seqSelect",
+  "palmMuteSlider",
+  "resetStepBtn"
 ];
 
 export function initDom(root = document) {
@@ -53,6 +67,13 @@ export function initDom(root = document) {
   virtualBgBtn = elements.virtualBgBtn;
   bgBtn = elements.bgBtn;
   clearBtn = elements.clearBtn;
+  audioModeSelect = elements.audioModeSelect;
+  tuningSelect = elements.tuningSelect;
+  riffSelect = elements.riffSelect;
+  ampSelect = elements.ampSelect;
+  seqSelect = elements.seqSelect;
+  palmMuteSlider = elements.palmMuteSlider;
+  resetStepBtn = elements.resetStepBtn;
 
   devOverlay = root.getElementById("devOverlay");
   if (!devOverlay) {
