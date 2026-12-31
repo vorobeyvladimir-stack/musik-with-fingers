@@ -6,6 +6,7 @@ import {
   cameraBtn,
   clearBtn,
   ctx,
+  devOverlay,
   initDom,
   maskSelect,
   resizeCanvas,
@@ -33,7 +34,9 @@ import {
   initDefaultStrings
 } from "./strings.js";
 import { updateHandInteraction } from "./hands.js";
-import { startCamera, stopCamera, updateVision } from "./vision.js";
+import { installCameraLifecycle, startCamera, stopCamera, updateVision } from "./vision.js";
+import { installAudioUnlock } from "./audio.js";
+import { setDiagEnabled, setOverlayElement, tickDiagnostics, toggleDiagnostics } from "./diagnostics.js";
 
 let lastFrameTime = performance.now();
 
@@ -45,6 +48,7 @@ function renderLoop(now) {
 
   const vt = state.cameraActive && video.videoWidth > 0 ? getVideoCoverTransform() : null;
   updateVision(now, vt);
+  tickDiagnostics(now, video, state);
 
   ctx.clearRect(0, 0, state.viewWidth, state.viewHeight);
   drawBackground(now, vt);
@@ -65,7 +69,8 @@ function renderLoop(now) {
       hasFreshFace ? state.lastFaceLandmarks : null,
       hasFreshHeadBox ? state.detectedHeadBox : null,
       vt,
-      dt
+      dt,
+      now
     );
   } else if (!hasFreshHeadBox && !hasFreshFace) {
     resetMaskFilters();
@@ -82,6 +87,8 @@ function renderLoop(now) {
 
 function bootstrap() {
   initDom();
+  installAudioUnlock();
+  installCameraLifecycle();
 
   // Controls
   cameraBtn.addEventListener("click", function () {
@@ -128,6 +135,25 @@ function bootstrap() {
   initFaceMask();
   initDefaultStrings();
   bindPointerControls();
+
+  // Optional dev diagnostics overlay (off by default; D or ?diag=1 toggles).
+  setOverlayElement(devOverlay);
+  let diagFromQuery = false;
+  try {
+    diagFromQuery = new URLSearchParams(window.location.search).get("diag") === "1";
+  } catch (_) {
+    diagFromQuery = false;
+  }
+  if (diagFromQuery) setDiagEnabled(true);
+  window.addEventListener("keydown", function (e) {
+    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+    if (e.key === "d" || e.key === "D") {
+      toggleDiagnostics();
+    }
+  });
+
   requestAnimationFrame(renderLoop);
 }
 

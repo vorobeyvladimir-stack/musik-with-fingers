@@ -12,6 +12,7 @@ export let maskSelect;
 export let virtualBgBtn;
 export let bgBtn;
 export let clearBtn;
+export let devOverlay;
 
 // Offscreen canvases for fast selfie background removal
 export let segCanvas;
@@ -52,6 +53,15 @@ export function initDom(root = document) {
   virtualBgBtn = elements.virtualBgBtn;
   bgBtn = elements.bgBtn;
   clearBtn = elements.clearBtn;
+
+  devOverlay = root.getElementById("devOverlay");
+  if (!devOverlay) {
+    devOverlay = document.createElement("pre");
+    devOverlay.id = "devOverlay";
+    devOverlay.className = "dev-overlay hidden";
+    devOverlay.setAttribute("aria-hidden", "true");
+    document.body.appendChild(devOverlay);
+  }
 
   ctx = canvas.getContext("2d");
   if (!ctx) {

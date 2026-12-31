@@ -1,6 +1,16 @@
 // Web Audio API initialization with DynamicsCompressor
 let audioCtx = null;
 let masterGain = null;
+let audioUnlockInstalled = false;
+
+function resumeAudioIfNeeded() {
+  if (!audioCtx) return;
+  // iOS Safari can move a context to the non-standard "interrupted" state
+  // (phone call, notification, background/foreground, audio route change).
+  if (audioCtx.state !== "running" && typeof audioCtx.resume === "function") {
+    audioCtx.resume().catch(function () {});
+  }
+}
 
 export function ensureAudio() {
   try {
@@ -16,14 +26,38 @@ export function ensureAudio() {
       masterGain.gain.value = 0.7;
       masterGain.connect(compressor);
       compressor.connect(audioCtx.destination);
+
+      audioCtx.addEventListener("statechange", function () {
+        if (audioCtx && audioCtx.state === "interrupted") {
+          resumeAudioIfNeeded();
+        }
+      });
     }
-    if (audioCtx.state === "suspended") {
-      audioCtx.resume().catch(function () {});
-    }
+    resumeAudioIfNeeded();
     return true;
   } catch (_) {
     return false;
   }
+}
+
+// Resume a previously created context on any user gesture / foreground return.
+export function installAudioUnlock() {
+  if (audioUnlockInstalled) return;
+  audioUnlockInstalled = true;
+
+  const unlock = function () {
+    if (audioCtx) resumeAudioIfNeeded();
+  };
+
+  document.addEventListener("pointerdown", unlock, { capture: true, passive: true });
+  document.addEventListener("pointerup", unlock, { capture: true, passive: true });
+  document.addEventListener("touchend", unlock, { capture: true, passive: true });
+  document.addEventListener("click", unlock, { capture: true, passive: true });
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible") resumeAudioIfNeeded();
+  });
+  window.addEventListener("focus", resumeAudioIfNeeded);
+  window.addEventListener("pageshow", resumeAudioIfNeeded);
 }
 
 // Karplus-Strong plucked string synthesis

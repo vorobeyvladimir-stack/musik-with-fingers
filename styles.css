@@ -25,6 +25,24 @@ html, body {
   display: none !important;
 }
 
+/* Optional dev diagnostics overlay (off by default) */
+.dev-overlay {
+  position: fixed;
+  top: calc(0.5rem + env(safe-area-inset-top, 0px));
+  left: calc(0.5rem + env(safe-area-inset-left, 0px));
+  z-index: 60;
+  margin: 0;
+  padding: 0.5rem 0.65rem;
+  max-width: min(92vw, 560px);
+  border-radius: 0.5rem;
+  border: 1px solid rgba(125, 211, 252, 0.35);
+  background: rgba(2, 6, 23, 0.82);
+  color: #e0f2fe;
+  font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  pointer-events: none;
+}
+
 /* Hidden camera feed strictly for MediaPipe HandLandmarker.
    Never use display:none (iOS Safari stops decoding frames).
    Kept at opacity: 0 even when active so it never covers the background photo. */

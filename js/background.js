@@ -197,8 +197,15 @@ export function drawBackground(now, vt) {
     drawStylizedLivoberezhnaBackground(now);
   }
 
-  // Draw segmented body over virtual background (real room hidden)
-  if (state.cameraActive && state.virtualBgEnabled && state.personReady) {
+  // Draw segmented body over virtual background (real room hidden).
+  // Ignore a stale person cutout if segmentation paused or went off.
+  if (
+    state.cameraActive &&
+    state.virtualBgEnabled &&
+    state.personReady &&
+    state.lastSegDetectTime > 0 &&
+    now - state.lastSegDetectTime <= 600
+  ) {
     ctx.drawImage(personCanvas, 0, 0, state.viewWidth, state.viewHeight);
   }
 }

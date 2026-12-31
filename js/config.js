@@ -24,13 +24,22 @@ export const MASK_PRESETS = {
 };
 
 // Tracking & pluck constants
-export const PINCH_ON = 0.055;
-export const PINCH_OFF = 0.085;
+// Pinch thresholds are normalized by palm size (distance / palm length).
+// PINCH_ON is the engagement threshold, PINCH_OFF the release threshold.
+export const PINCH_ON = 0.38;
+export const PINCH_OFF = 0.56;
 export const PLUCK_COOLDOWN_MS = 110;
 export const LANDMARK_HOLD_MS = 400;
 export const FACE_HOLD_MS = 350;
 export const OCCLUDED_HOLD_MS = 2600;
 export const FINGERTIPS = [4, 8, 12, 16, 20];
+
+// Independent inference cadence and health/recovery thresholds
+export const HAND_INFER_INTERVAL_MS = 33;
+export const FACE_INFER_INTERVAL_MS = 40;
+export const SEG_INFER_INTERVAL_MS = 72;
+export const TRACKING_ERROR_THRESHOLD = 6;
+export const MAX_TASK_RECOVERIES = 3;
 
 // MediaPipe 21-point hand skeleton topology
 export const HAND_CONNECTIONS = [

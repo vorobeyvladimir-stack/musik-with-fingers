@@ -1,4 +1,4 @@
-import { MASK_PRESETS } from "./config.js";
+import { FACE_HOLD_MS, MASK_PRESETS } from "./config.js";
 import { ctx, setStatus } from "./dom.js";
 import { state } from "./state.js";
 import { loadLocalImage, mapLandmarkToCanvas } from "./utils.js";
@@ -56,8 +56,11 @@ const maskFilterW = createOneEuroFilter(0.35, 0.006, 1.0);
 const maskFilterH = createOneEuroFilter(0.35, 0.006, 1.0);
 const maskFilterAngle = createOneEuroFilter(0.8, 0.12, 1.0);
 
+let lastMaskDrawTime = 0;
+
 export function resetMaskFilters() {
   state.smoothMaskPose = null;
+  lastMaskDrawTime = 0;
   maskFilterX.reset();
   maskFilterY.reset();
   maskFilterW.reset();
@@ -117,9 +120,19 @@ export function initFaceMask() {
 
 // Draw rigid full-head replacement image (NO stretching, NO expression warping)
 // sized directly from the real hair + face-skin bounding box detected by selfie_multiclass!
-export function drawFullHeadReplacement(faceLm, headBox, vt, dt) {
+// 2D fallback renderer: uses eye-line roll and the fused head box. The 3D pose
+// (state.facePose.yaw/pitch/roll, position, scale) is filtered separately in
+// pose.js and exposed for the future 3D head renderer.
+export function drawFullHeadReplacement(faceLm, headBox, vt, dt, now) {
   if (!state.maskEnabled || !state.maskLoaded || !state.maskImage) return;
   const maskImage = state.maskImage;
+  const nowMs = now == null ? performance.now() : now;
+
+  // Hard resync: after a gap longer than FACE_HOLD_MS, discard stale filter
+  // history so the mask snaps to the new pose instead of gliding across.
+  if (lastMaskDrawTime > 0 && nowMs - lastMaskDrawTime > FACE_HOLD_MS) {
+    resetMaskFilters();
+  }
 
   let targetX = null;
   let targetY = null;
@@ -166,13 +179,19 @@ export function drawFullHeadReplacement(faceLm, headBox, vt, dt) {
   targetY += targetH * MASK_VERTICAL_OFFSET;
 
   // Continuous One-Euro filtering: silky-smooth motion with zero deadzone stepping
+  const pose = state.facePose;
   state.smoothMaskPose = {
     x: maskFilterX.filter(targetX, dt, false),
     y: maskFilterY.filter(targetY, dt, false),
     w: maskFilterW.filter(targetW, dt, false),
     h: maskFilterH.filter(targetH, dt, false),
-    angle: maskFilterAngle.filter(targetAngle, dt, true)
+    angle: maskFilterAngle.filter(targetAngle, dt, true),
+    yaw: pose ? pose.yaw : null,
+    pitch: pose ? pose.pitch : null,
+    roll: pose ? pose.roll : null,
+    pose3d: pose || null
   };
+  lastMaskDrawTime = nowMs;
 
   ctx.save();
   ctx.imageSmoothingEnabled = true;

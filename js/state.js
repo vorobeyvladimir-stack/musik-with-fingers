@@ -30,11 +30,21 @@ export const state = {
 
   // Segmentation / head tracking
   segImageData: null,
+  segHeadBox: null,
+  segHeadBoxTime: 0,
   detectedHeadBox: null,
   lastHeadBoxTime: 0,
   emaHeadCount: 0,
   lastHeadOccluded: false,
   segIsMulticlass: false,
+  segActive: false,
+  segLabels: [],
+  lastSegDetectTime: 0,
+
+  // 3D face pose extracted from MediaPipe facialTransformationMatrixes
+  // (mirrored into selfie/Three.js renderer coordinates, filtered separately)
+  facePose: null,
+  lastFaceMatrixTime: 0,
 
   // Camera / MediaPipe detection freshness
   cameraActive: false,
@@ -42,12 +52,16 @@ export const state = {
   lastFaceDetectTime: 0,
   lastLandmarks: [],
   lastFaceLandmarks: null,
+  lastHandedness: [],
+  delegates: { hand: null, face: null, seg: null },
 
   // Hand interaction / strings / particles
   activeDraft: null,
   isPinchingPair: false,
   prevTips: new Map(),
+  prevHandTracks: [],
   prevPointer: null,
+  activePointerId: null,
   strings: [],
   particles: []
 };
